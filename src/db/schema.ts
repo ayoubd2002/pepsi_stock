@@ -22,6 +22,10 @@ export interface Product extends Base {
   sale_price: number
   purchase_price: number
   min_stock: number
+  /** 'yyyy-MM-dd', optional */
+  expiry_date?: string | null
+  /** small compressed photo as a data URL, optional */
+  image?: string | null
 }
 
 export interface Worker extends Base {

@@ -16,9 +16,9 @@ import { hasPin } from '../lib/pin'
 const NAV = [
   { to: '/', label: 'الرئيسية', icon: Home, main: true },
   { to: '/trips', label: 'الخرجات', icon: Truck, main: true },
-  { to: '/stock', label: 'المخزون', icon: Boxes, main: true },
+  { to: '/products', label: 'المنتجات', icon: Package, main: true },
   { to: '/customers', label: 'الزبائن', icon: Users, main: true },
-  { to: '/products', label: 'المنتجات', icon: Package },
+  { to: '/stock', label: 'حركة المخزون', icon: Boxes },
   { to: '/workers', label: 'العمال', icon: UserCog },
   { to: '/cash', label: 'الصندوق', icon: Wallet },
   { to: '/reports', label: 'التقارير', icon: FileBarChart },

@@ -1,137 +1,172 @@
 import { useMemo, useState } from 'react'
-import { AlertTriangle, Boxes, ClipboardCheck, PackagePlus, PackageX } from 'lucide-react'
-import { save, useRows } from '../../db/repo'
-import type { Product, StockMovement, StockType } from '../../db/schema'
-import { Badge, Button, Card, Empty, Field, Input, Modal, NumInput, PageHeader, Select, Table } from '../../components/ui'
-import { cx } from '../../lib/cx'
+import { Link } from 'react-router-dom'
+import { format, startOfMonth } from 'date-fns'
+import { ArrowDownToLine, ArrowUpFromLine, ClipboardCheck, Download, PackageMinus, PackagePlus, Search, Trash2, Boxes } from 'lucide-react'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { useRows } from '../../db/repo'
+import { db, type Product, type StockMovement, type StockType, type Worker, type Trip } from '../../db/schema'
+import { Badge, Button, Card, Empty, Input, PageHeader } from '../../components/ui'
+import { KpiCard, Pagination, TabBar, Thumb } from '../../components/table'
+import { usePaged } from '../../lib/usePaged'
 import { toast } from '../../components/toast'
 import { stockByProduct } from '../../logic/stock'
 import { dateLabel, today } from '../../lib/dates'
-import { num, toInt } from '../../lib/money'
+import { dzd, num } from '../../lib/money'
+import { downloadCsv } from '../../lib/csv'
+import { cx } from '../../lib/cx'
+import StockAction, { type StockActionKind } from './StockAction'
 
-const TYPE_LABEL: Record<StockType, { label: string; tone: 'green' | 'blue' | 'red' | 'amber' | 'default' }> = {
+const TYPE: Record<StockType, { label: string; tone: 'green' | 'blue' | 'red' | 'amber' | 'default' }> = {
   purchase: { label: 'شراء', tone: 'green' },
-  load: { label: 'تحميل', tone: 'blue' },
+  load: { label: 'تحميل خرجة', tone: 'blue' },
   return: { label: 'رجوع', tone: 'default' },
   damaged: { label: 'تالف', tone: 'red' },
   adjust: { label: 'جرد', tone: 'amber' },
 }
 
-type Action = 'purchase' | 'damaged' | 'adjust'
-const ACTION_TITLE: Record<Action, string> = { purchase: 'دخول سلعة', damaged: 'تسجيل تالف', adjust: 'جرد (تصحيح الكمية)' }
+type Tab = 'all' | StockType
+
+async function loadAllProducts() {
+  return db.products.toArray()
+}
 
 export default function Stock() {
   const products = useRows<Product>('products')
+  const allProducts = useLiveQuery(loadAllProducts, [], [] as Product[]) // archived too, for old movements
   const movements = useRows<StockMovement>('stock_movements')
+  const trips = useRows<Trip>('trips')
+  const workers = useRows<Worker>('workers')
   const stock = useMemo(() => stockByProduct(movements), [movements])
-  const [action, setAction] = useState<Action | null>(null)
-  const [form, setForm] = useState({ product_id: '', qty: '', date: today(), note: '' })
-  const pmap = useMemo(() => new Map(products.map((p) => [p.id, p])), [products])
+  const pmap = useMemo(() => new Map(allProducts.map((p) => [p.id, p])), [allProducts])
+  const tripWorker = useMemo(() => {
+    const w = new Map(workers.map((x) => [x.id, x.name]))
+    return new Map(trips.map((t) => [t.id, w.get(t.worker_id) ?? '']))
+  }, [trips, workers])
 
-  const openAction = (a: Action, product_id = '') => {
-    setForm({ product_id: product_id || products[0]?.id || '', qty: '', date: today(), note: '' })
-    setAction(a)
+  const [tab, setTab] = useState<Tab>('all')
+  const [q, setQ] = useState('')
+  const [from, setFrom] = useState(format(startOfMonth(new Date()), 'yyyy-MM-dd'))
+  const [to, setTo] = useState(today())
+  const [action, setAction] = useState<{ kind: StockActionKind } | null>(null)
+
+  const lo = from <= to ? from : to
+  const hi = from <= to ? to : from
+  const inRange = movements.filter((m) => m.date >= lo && m.date <= hi)
+  const sumQty = (t: StockType[]) => inRange.filter((m) => t.includes(m.type)).reduce((s, m) => s + Math.abs(m.qty), 0)
+  const damagedValue = inRange.filter((m) => m.type === 'damaged').reduce((s, m) => s + Math.abs(m.qty) * m.unit_cost, 0)
+
+  const needle = q.trim().toLowerCase()
+  const list = inRange
+    .filter((m) => (tab === 'all' || m.type === tab) && (!needle || (pmap.get(m.product_id)?.name ?? '').toLowerCase().includes(needle) || m.note.toLowerCase().includes(needle)))
+    .sort((a, b) => b.date.localeCompare(a.date) || b.created_at.localeCompare(a.created_at))
+  const paged = usePaged(list, 12)
+  const count = (t: StockType) => inRange.filter((m) => m.type === t).length
+
+  function exportExcel() {
+    downloadCsv(`stock-movements-${lo}_${hi}.csv`,
+      ['التاريخ', 'المنتج', 'الحجم', 'النوع', 'الكمية', 'الرصيد الحالي', 'سعر الشراء', 'ملاحظة'],
+      list.map((m) => {
+        const p = pmap.get(m.product_id)
+        return [m.date, p?.name ?? '', p?.size ?? '', TYPE[m.type].label, m.qty, stock.get(m.product_id) ?? 0, m.unit_cost, m.note || (m.trip_id ? tripWorker.get(m.trip_id) ?? '' : '')]
+      }))
+    toast('تم تصدير الملف')
   }
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault()
-    if (!action) return
-    const p = pmap.get(form.product_id)
-    if (!p) return toast('اختر المنتج', true)
-    const qty = toInt(form.qty)
-    const current = stock.get(p.id) ?? 0
-    let delta = 0
-    if (action === 'purchase') delta = qty
-    if (action === 'damaged') {
-      if (qty > current) return toast(`المخزون الحالي ${current} فقط`, true)
-      delta = -qty
-    }
-    if (action === 'adjust') delta = qty - current
-    if (action !== 'adjust' && qty <= 0) return toast('أدخل الكمية', true)
-    if (action === 'adjust' && delta === 0) return toast('الكمية مطابقة، لا تغيير')
-    await save<StockMovement>('stock_movements', {
-      product_id: p.id, qty: delta, type: action, unit_cost: p.purchase_price, date: form.date, note: form.note.trim(),
-    })
-    toast('تم الحفظ')
-    setAction(null)
-  }
-
-  const history = [...movements].sort((a, b) => b.date.localeCompare(a.date) || b.created_at.localeCompare(a.created_at)).slice(0, 50)
-  const sel = pmap.get(form.product_id)
+  const openAction = (kind: StockActionKind) => setAction({ kind })
 
   return (
     <>
       <PageHeader
-        title="المخزون"
-        subtitle="الكميات بالصناديق"
+        title="حركة المخزون"
+        subtitle={<>من {dateLabel(lo)} إلى {dateLabel(hi)} · <Link to="/products" className="font-semibold text-brand-600 hover:underline">عرض الكميات الحالية</Link></>}
         action={products.length > 0 && <>
-          <Button onClick={() => openAction('purchase')}><PackagePlus size={18} />دخول سلعة</Button>
-          <Button variant="secondary" onClick={() => openAction('damaged')}><PackageX size={18} />تالف</Button>
-          <Button variant="secondary" onClick={() => openAction('adjust')}><ClipboardCheck size={18} />جرد</Button>
+          <Button onClick={() => openAction('purchase')}><PackagePlus size={16} />دخول سلعة</Button>
+          <Button variant="secondary" onClick={() => openAction('damaged')}><PackageMinus size={16} />تالف</Button>
+          <Button variant="secondary" onClick={() => openAction('adjust')}><ClipboardCheck size={16} />جرد</Button>
         </>}
       />
 
-      {products.length === 0 ? (
-        <Empty icon={<Boxes size={40} />} text="أضف المنتجات أولًا من صفحة المنتجات." />
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {products.map((p) => {
-            const q = stock.get(p.id) ?? 0
-            const low = q <= p.min_stock
-            return (
-              <Card key={p.id} className={cx('p-4', low && 'border-amber-300 bg-amber-50/40')}>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="truncate font-semibold">{p.name} <span className="text-slate-400 font-normal">{p.size}</span></div>
-                  {low && <AlertTriangle size={16} className="shrink-0 text-amber-500" />}
-                </div>
-                <div className={cx('mt-2 text-3xl font-bold tabular-nums', low ? 'text-amber-600' : 'text-slate-900')}>{num(q)}</div>
-                <div className="mt-1 flex items-center justify-between text-xs text-slate-500">
-                  <span>صندوق</span>
-                  <button className="font-semibold text-brand-600 hover:underline" onClick={() => openAction('purchase', p.id)}>+ دخول</button>
-                </div>
-              </Card>
-            )
-          })}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <KpiCard label="دخول (شراء)" value={num(sumQty(['purchase']))} unit="صندوق" tone="green" icon={<ArrowDownToLine size={17} />} hint={`${count('purchase')} عملية`} />
+        <KpiCard label="خروج للخرجات" value={num(sumQty(['load']) - sumQty(['return']))} unit="صندوق" icon={<ArrowUpFromLine size={17} />} hint={`محمّل ${num(sumQty(['load']))} · راجع ${num(sumQty(['return']))}`} />
+        <KpiCard label="التالف" value={num(sumQty(['damaged']))} unit="صندوق" tone="red" icon={<Trash2 size={17} />} hint={`خسارة ${dzd(damagedValue)}`} />
+        <KpiCard label="تصحيحات الجرد" value={num(count('adjust'))} unit="مرة" tone="amber" icon={<ClipboardCheck size={17} />} hint="فرق بين العدّ والنظام" />
+      </div>
+
+      <Card className="mt-4 overflow-hidden">
+        <div className="space-y-3 border-b border-slate-100 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <TabBar value={tab} onChange={(t) => { setTab(t); paged.setPage(1) }} tabs={[
+              { value: 'all', label: 'الكل', count: inRange.length },
+              { value: 'purchase', label: 'شراء', count: count('purchase') },
+              { value: 'load', label: 'تحميل', count: count('load') },
+              { value: 'return', label: 'رجوع', count: count('return') },
+              { value: 'damaged', label: 'تالف', count: count('damaged') },
+              { value: 'adjust', label: 'جرد', count: count('adjust') },
+            ]} />
+            <Button variant="secondary" onClick={exportExcel} disabled={list.length === 0}><Download size={16} />تصدير Excel</Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <Input value={q} onChange={(e) => { setQ(e.target.value); paged.setPage(1) }} placeholder="بحث بالمنتج أو الملاحظة" className="w-56 pr-9" />
+            </div>
+            <span className="text-sm text-slate-500">من</span>
+            <Input type="date" value={from} onChange={(e) => { setFrom(e.target.value || today()); paged.setPage(1) }} className="w-40" />
+            <span className="text-sm text-slate-500">إلى</span>
+            <Input type="date" value={to} onChange={(e) => { setTo(e.target.value || today()); paged.setPage(1) }} className="w-40" />
+          </div>
         </div>
-      )}
 
-      {history.length > 0 && (
-        <Card className="mt-6">
-          <div className="px-4 pt-4 font-bold">آخر الحركات</div>
-          <Table head={['التاريخ', 'المنتج', 'النوع', 'الكمية', 'ملاحظة']}>
-            {history.map((m) => (
-              <tr key={m.id} className="hover:bg-slate-50/70">
-                <td className="px-4 py-2.5 whitespace-nowrap text-slate-500">{dateLabel(m.date)}</td>
-                <td className="px-4 py-2.5">{pmap.get(m.product_id)?.name ?? '—'}</td>
-                <td className="px-4 py-2.5"><Badge tone={TYPE_LABEL[m.type].tone}>{TYPE_LABEL[m.type].label}</Badge></td>
-                <td className={cx('px-4 py-2.5 font-bold tabular-nums', m.qty > 0 ? 'text-emerald-600' : 'text-rose-600')} dir="ltr">{m.qty > 0 ? '+' : ''}{m.qty}</td>
-                <td className="px-4 py-2.5 text-slate-500">{m.note || '—'}</td>
-              </tr>
-            ))}
-          </Table>
-        </Card>
-      )}
+        {products.length === 0 ? (
+          <div className="p-6"><Empty icon={<Boxes size={40} />} text="أضف المنتجات أولًا من صفحة المنتجات." /></div>
+        ) : list.length === 0 ? (
+          <p className="p-8 text-center text-sm text-slate-500">لا حركات في هذه الفترة.</p>
+        ) : (
+          <>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-slate-100 bg-slate-50/60 text-xs text-slate-500">
+                    {['التاريخ', 'المنتج', 'النوع', 'الكمية', 'الرصيد الحالي', 'التفاصيل'].map((h) => (
+                      <th key={h} className="whitespace-nowrap px-4 py-3 text-right font-semibold">{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {paged.slice.map((m) => {
+                    const p = pmap.get(m.product_id)
+                    const detail = m.note || (m.trip_id && tripWorker.get(m.trip_id) ? `خرجة ${tripWorker.get(m.trip_id)}` : '—')
+                    return (
+                      <tr key={m.id} className="transition-colors hover:bg-slate-50/70">
+                        <td className="whitespace-nowrap px-4 py-3 text-slate-500">{dateLabel(m.date)}</td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-3">
+                            <Thumb src={p?.image} alt={p?.name ?? ''} />
+                            <div className="min-w-0">
+                              <div className="truncate font-semibold">{p?.name ?? '—'}</div>
+                              <div className="text-xs text-slate-500">{p?.size}</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3"><Badge tone={TYPE[m.type].tone}>{TYPE[m.type].label}</Badge></td>
+                        <td className={cx('whitespace-nowrap px-4 py-3 font-bold tabular-nums', m.qty > 0 ? 'text-emerald-600' : 'text-rose-600')} dir="ltr">{m.qty > 0 ? '+' : ''}{m.qty}</td>
+                        <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-600">{num(stock.get(m.product_id) ?? 0)}</td>
+                        <td className="px-4 py-3 text-slate-500">
+                          {m.trip_id ? <Link to={`/trips/${m.trip_id}`} className="text-brand-600 hover:underline">{detail}</Link> : detail}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <Pagination page={paged.page} pages={paged.pages} total={paged.total} from={paged.from} to={paged.to} onChange={paged.setPage} />
+          </>
+        )}
+      </Card>
 
-      <Modal
-        open={!!action}
-        onClose={() => setAction(null)}
-        title={action ? ACTION_TITLE[action] : ''}
-        footer={<><Button type="submit" form="stock-form" className="flex-1">حفظ</Button><Button variant="secondary" onClick={() => setAction(null)}>إلغاء</Button></>}
-      >
-        <form id="stock-form" onSubmit={submit} className="space-y-3">
-          <Field label="المنتج">{(id) => (
-            <Select id={id} value={form.product_id} onChange={(e) => setForm({ ...form, product_id: e.target.value })}>
-              {products.map((p) => <option key={p.id} value={p.id}>{p.name} {p.size}</option>)}
-            </Select>
-          )}</Field>
-          <Field
-            label={action === 'adjust' ? 'الكمية الفعلية بعد العدّ' : 'عدد الصناديق'}
-            hint={sel ? `المخزون الحالي: ${num(stock.get(sel.id) ?? 0)} صندوق` : undefined}
-          >{(id) => <NumInput id={id} value={form.qty} onChange={(e) => setForm({ ...form, qty: e.target.value })} />}</Field>
-          <Field label="التاريخ">{(id) => <Input id={id} type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value || today() })} />}</Field>
-          <Field label="ملاحظة">{(id) => <Input id={id} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} placeholder="اختياري" />}</Field>
-        </form>
-      </Modal>
+      {action && <StockAction kind={action.kind} products={products} stock={stock} onClose={() => setAction(null)} />}
     </>
   )
 }

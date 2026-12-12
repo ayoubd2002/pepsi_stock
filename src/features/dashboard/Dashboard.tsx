@@ -7,6 +7,7 @@ import type { CashMovement, DebtMovement, Product, StockMovement, Trip, TripItem
 import { Badge, Button, Card, PageHeader, Segmented, Stat } from '../../components/ui'
 import { computeStats } from '../../logic/stats'
 import { stockByProduct } from '../../logic/stock'
+import { daysToExpiry, expiryState } from '../../logic/inventory'
 import { dzd, num } from '../../lib/money'
 import { dateLabel, monthLabel, thisMonth, today } from '../../lib/dates'
 
@@ -32,6 +33,9 @@ export default function Dashboard() {
 
   const stock = useMemo(() => stockByProduct(movements), [movements])
   const low = products.filter((p) => (stock.get(p.id) ?? 0) <= p.min_stock)
+  const expiring = products
+    .filter((p) => { const e = expiryState(p.expiry_date); return e === 'soon' || e === 'expired' })
+    .sort((a, b) => (a.expiry_date ?? '').localeCompare(b.expiry_date ?? ''))
   const open = trips.filter((t) => t.status === 'open').sort((a, b) => a.date.localeCompare(b.date))
   const wmap = new Map(workers.map((w) => [w.id, w.name]))
   const totalDebt = useMemo(() => debts.reduce((x, d) => x + d.amount, 0), [debts])
@@ -102,8 +106,23 @@ export default function Dashboard() {
             {low.length === 0 ? <p className="text-sm text-slate-500">المخزون كافٍ ✓</p> : (
               <div className="flex flex-wrap gap-2">
                 {low.map((p) => (
-                  <Link key={p.id} to="/stock"><Badge tone="amber">{p.name} {p.size}: {num(stock.get(p.id) ?? 0)}</Badge></Link>
+                  <Link key={p.id} to="/products"><Badge tone="amber">{p.name} {p.size}: {num(stock.get(p.id) ?? 0)}</Badge></Link>
                 ))}
+              </div>
+            )}
+            {expiring.length > 0 && (
+              <div className="mt-3 border-t border-slate-100 pt-3">
+                <div className="mb-2 text-sm font-semibold text-slate-700">الصلاحية</div>
+                <div className="flex flex-wrap gap-2">
+                  {expiring.map((p) => {
+                    const d = daysToExpiry(p.expiry_date)!
+                    return (
+                      <Link key={p.id} to="/products">
+                        <Badge tone={d < 0 ? 'red' : 'amber'}>{p.name} {p.size}: {d < 0 ? 'منتهي' : d === 0 ? 'ينتهي اليوم' : `بعد ${d} يوم`}</Badge>
+                      </Link>
+                    )
+                  })}
+                </div>
               </div>
             )}
           </Card>

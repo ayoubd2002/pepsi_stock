@@ -1,48 +1,79 @@
-import { useState } from 'react'
-import { Package, Pencil, Plus, Archive } from 'lucide-react'
-import { archive, save, useRows } from '../../db/repo'
-import type { Product } from '../../db/schema'
-import { Button, Card, Empty, Field, Input, Modal, NumInput, PageHeader } from '../../components/ui'
+import { useMemo, useState } from 'react'
+import { AlertTriangle, Archive, ClipboardCheck, Coins, Download, Package, PackageMinus, PackagePlus, PackageX, Pencil, Plus, Search, CalendarClock } from 'lucide-react'
+import { archive, useRows } from '../../db/repo'
+import type { Product, StockMovement } from '../../db/schema'
+import { Badge, Button, Card, Empty, Input, Modal, PageHeader } from '../../components/ui'
+import { KpiCard, Pagination, ProgressBar, RowMenu, TabBar, Thumb } from '../../components/table'
+import { usePaged } from '../../lib/usePaged'
 import { toast } from '../../components/toast'
-import { dzd, toInt } from '../../lib/money'
+import { stockByProduct } from '../../logic/stock'
+import { daysToExpiry, expiryState, fillRatio, stockState, stockValue, type ExpiryState, type StockState } from '../../logic/inventory'
+import { dzd, num } from '../../lib/money'
+import { dateLabel, today } from '../../lib/dates'
+import { downloadCsv } from '../../lib/csv'
+import ProductForm from './ProductForm'
+import StockAction, { type StockActionKind } from '../stock/StockAction'
 
-const blank = { name: '', flavor: '', size: '', units_per_case: '', sale_price: '', purchase_price: '', min_stock: '' }
-type Form = typeof blank
+type Tab = 'all' | 'ok' | 'low' | 'out' | 'expiry'
+
+const STOCK_BADGE: Record<StockState, { tone: 'green' | 'amber' | 'red'; label: string }> = {
+  ok: { tone: 'green', label: 'متوفر' },
+  low: { tone: 'amber', label: 'منخفض' },
+  out: { tone: 'red', label: 'نفد' },
+}
+
+function ExpiryCell({ date }: { date?: string | null }) {
+  const st: ExpiryState = expiryState(date)
+  if (st === 'none') return <span className="text-slate-400">—</span>
+  const d = daysToExpiry(date)!
+  return (
+    <div className="space-y-0.5">
+      <div className="whitespace-nowrap text-slate-700">{dateLabel(date!)}</div>
+      {st === 'expired' && <Badge tone="red">منتهي الصلاحية</Badge>}
+      {st === 'soon' && <Badge tone="amber">{d === 0 ? 'ينتهي اليوم' : `بعد ${d} يوم`}</Badge>}
+    </div>
+  )
+}
 
 export default function Products() {
   const products = useRows<Product>('products')
-  const [edit, setEdit] = useState<{ id?: string; form: Form } | null>(null)
+  const movements = useRows<StockMovement>('stock_movements')
+  const stock = useMemo(() => stockByProduct(movements), [movements])
+  const [tab, setTab] = useState<Tab>('all')
+  const [q, setQ] = useState('')
+  const [edit, setEdit] = useState<{ product: Product | null } | null>(null)
+  const [action, setAction] = useState<{ kind: StockActionKind; productId?: string } | null>(null)
   const [confirm, setConfirm] = useState<Product | null>(null)
 
-  const open = (p?: Product) =>
-    setEdit({
-      id: p?.id,
-      form: p
-        ? { name: p.name, flavor: p.flavor, size: p.size, units_per_case: String(p.units_per_case), sale_price: String(p.sale_price), purchase_price: String(p.purchase_price), min_stock: String(p.min_stock) }
-        : blank,
+  const rows = useMemo(() => products
+    .map((p) => {
+      const qty = stock.get(p.id) ?? 0
+      return { p, qty, st: stockState(qty, p.min_stock), ex: expiryState(p.expiry_date) }
     })
+    .sort((a, b) => a.p.name.localeCompare(b.p.name, 'ar')), [products, stock])
 
-  const set = (k: keyof Form) => (e: React.ChangeEvent<HTMLInputElement>) =>
-    setEdit((s) => (s ? { ...s, form: { ...s.form, [k]: e.target.value } } : s))
+  const counts = {
+    all: rows.length,
+    ok: rows.filter((r) => r.st === 'ok').length,
+    low: rows.filter((r) => r.st === 'low').length,
+    out: rows.filter((r) => r.st === 'out').length,
+    expiry: rows.filter((r) => r.ex === 'soon' || r.ex === 'expired').length,
+  }
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault()
-    if (!edit) return
-    const f = edit.form
-    if (!f.name.trim()) return toast('اكتب اسم المنتج', true)
-    if (toInt(f.sale_price) <= 0) return toast('سعر البيع مطلوب', true)
-    await save<Product>('products', {
-      ...(edit.id ? { id: edit.id } : {}),
-      name: f.name.trim(),
-      flavor: f.flavor.trim(),
-      size: f.size.trim(),
-      units_per_case: toInt(f.units_per_case),
-      sale_price: toInt(f.sale_price),
-      purchase_price: toInt(f.purchase_price),
-      min_stock: toInt(f.min_stock),
-    })
-    toast(edit.id ? 'تم تعديل المنتج' : 'تمت إضافة المنتج')
-    setEdit(null)
+  const needle = q.trim().toLowerCase()
+  const filtered = rows.filter((r) =>
+    (tab === 'all' || (tab === 'expiry' ? r.ex === 'soon' || r.ex === 'expired' : r.st === tab)) &&
+    (!needle || [r.p.name, r.p.flavor, r.p.size].some((s) => s.toLowerCase().includes(needle))))
+  const paged = usePaged(filtered, 10)
+
+  const openEdit = (product: Product | null) => setEdit({ product })
+  const openAction = (kind: StockActionKind, productId?: string) => setAction({ kind, productId })
+
+  function exportExcel() {
+    downloadCsv(`products-${today()}.csv`,
+      ['المنتج', 'الذوق', 'الحجم', 'الكمية (صندوق)', 'سعر البيع', 'سعر الشراء', 'قيمة المخزون', 'حد التنبيه', 'تاريخ الصلاحية', 'الحالة'],
+      filtered.map(({ p, qty, st }) => [p.name, p.flavor, p.size, qty, p.sale_price, p.purchase_price, Math.max(0, qty) * p.purchase_price, p.min_stock, p.expiry_date ?? '', STOCK_BADGE[st].label]))
+    toast('تم تصدير الملف')
   }
 
   async function doArchive() {
@@ -52,69 +83,133 @@ export default function Products() {
     setConfirm(null)
   }
 
-  const sorted = [...products].sort((a, b) => a.name.localeCompare(b.name, 'ar'))
+  const menu = (p: Product) => [
+    { label: 'دخول سلعة', icon: <PackagePlus size={16} />, onClick: () => openAction('purchase', p.id) },
+    { label: 'تسجيل تالف', icon: <PackageMinus size={16} />, onClick: () => openAction('damaged', p.id) },
+    { label: 'جرد', icon: <ClipboardCheck size={16} />, onClick: () => openAction('adjust', p.id) },
+    { label: 'أرشفة', icon: <Archive size={16} />, onClick: () => setConfirm(p), danger: true },
+  ]
 
   return (
     <>
-      <PageHeader
-        title="المنتجات"
-        subtitle={`${products.length} منتج`}
-        action={<Button onClick={() => open()}><Plus size={18} />منتج جديد</Button>}
-      />
-      {sorted.length === 0 ? (
-        <Empty icon={<Package size={40} />} text="لا توجد منتجات بعد. ابدأ بإضافة الأذواق والأحجام." action={<Button onClick={() => open()}><Plus size={18} />إضافة منتج</Button>} />
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {sorted.map((p) => (
-            <Card key={p.id} className="p-4 transition hover:shadow-md">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="truncate font-bold text-slate-900">{p.name}</div>
-                  <div className="text-sm text-slate-500">{[p.flavor, p.size, p.units_per_case ? `${p.units_per_case} وحدة/صندوق` : ''].filter(Boolean).join(' · ') || '—'}</div>
-                </div>
-                <div className="flex shrink-0 gap-1">
-                  <Button variant="ghost" size="sm" onClick={() => open(p)} aria-label="تعديل"><Pencil size={16} /></Button>
-                  <Button variant="ghost" size="sm" onClick={() => setConfirm(p)} aria-label="أرشفة"><Archive size={16} /></Button>
-                </div>
-              </div>
-              <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-2.5 text-center text-xs">
-                <div><div className="text-slate-500">البيع</div><div className="font-bold text-slate-900">{dzd(p.sale_price)}</div></div>
-                <div><div className="text-slate-500">الشراء</div><div className="font-bold text-slate-900">{dzd(p.purchase_price)}</div></div>
-                <div><div className="text-slate-500">حد التنبيه</div><div className="font-bold text-slate-900">{p.min_stock}</div></div>
-              </div>
-            </Card>
-          ))}
+      <PageHeader title="المنتجات والمخزون" subtitle="الكميات بالصناديق، والقيمة بسعر الشراء" />
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <KpiCard label="إجمالي المنتجات" value={num(counts.all)} icon={<Package size={17} />} hint={`${num(rows.reduce((s, r) => s + Math.max(0, r.qty), 0))} صندوق في المخزن`} />
+        <KpiCard label="منخفضة المخزون" value={num(counts.low)} unit="منتج" tone="amber" icon={<AlertTriangle size={17} />} hint="تحتاج إعادة طلب" />
+        <KpiCard label="نفدت من المخزون" value={num(counts.out)} unit="منتج" tone="red" icon={<PackageX size={17} />} hint={counts.expiry ? `${counts.expiry} قريبة من انتهاء الصلاحية` : 'لا منتجات قريبة من الانتهاء'} />
+        <KpiCard label="قيمة المخزون" value={num(stockValue(products, stock))} unit="دج" tone="green" icon={<Coins size={17} />} hint="بسعر الشراء" />
+      </div>
+
+      <Card className="mt-4 overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-4">
+          <TabBar value={tab} onChange={(t) => { setTab(t); paged.setPage(1) }} tabs={[
+            { value: 'all', label: 'الكل', count: counts.all },
+            { value: 'ok', label: 'متوفر', count: counts.ok },
+            { value: 'low', label: 'منخفض', count: counts.low },
+            { value: 'out', label: 'نفد', count: counts.out },
+            { value: 'expiry', label: 'الصلاحية', count: counts.expiry },
+          ]} />
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <Input value={q} onChange={(e) => { setQ(e.target.value); paged.setPage(1) }} placeholder="بحث عن منتج" className="w-48 pr-9" />
+            </div>
+            <Button variant="secondary" onClick={exportExcel} disabled={filtered.length === 0}><Download size={16} />تصدير Excel</Button>
+            <Button variant="secondary" onClick={() => openAction('purchase')} disabled={products.length === 0}><PackagePlus size={16} />دخول سلعة</Button>
+            <Button onClick={() => openEdit(null)}><Plus size={16} />منتج جديد</Button>
+          </div>
         </div>
-      )}
 
-      <Modal
-        open={!!edit}
-        onClose={() => setEdit(null)}
-        title={edit?.id ? 'تعديل منتج' : 'منتج جديد'}
-        footer={<><Button type="submit" form="product-form" className="flex-1">حفظ</Button><Button variant="secondary" onClick={() => setEdit(null)}>إلغاء</Button></>}
-      >
-        {edit && (
-          <form id="product-form" onSubmit={submit} className="grid grid-cols-2 gap-3">
-            <div className="col-span-2"><Field label="الاسم">{(id) => <Input id={id} value={edit.form.name} onChange={set('name')} placeholder="مثال: بيبسي" />}</Field></div>
-            <Field label="الذوق">{(id) => <Input id={id} value={edit.form.flavor} onChange={set('flavor')} placeholder="كولا" />}</Field>
-            <Field label="الحجم">{(id) => <Input id={id} value={edit.form.size} onChange={set('size')} placeholder="1.5L" />}</Field>
-            <Field label="وحدات في الصندوق">{(id) => <NumInput id={id} value={edit.form.units_per_case} onChange={set('units_per_case')} />}</Field>
-            <Field label="حد التنبيه (صناديق)">{(id) => <NumInput id={id} value={edit.form.min_stock} onChange={set('min_stock')} />}</Field>
-            <Field label="سعر البيع للصندوق (دج)">{(id) => <NumInput id={id} value={edit.form.sale_price} onChange={set('sale_price')} />}</Field>
-            <Field label="سعر الشراء للصندوق (دج)">{(id) => <NumInput id={id} value={edit.form.purchase_price} onChange={set('purchase_price')} />}</Field>
-          </form>
+        {products.length === 0 ? (
+          <div className="p-6"><Empty icon={<Package size={40} />} text="لا توجد منتجات بعد. ابدأ بإضافة الأذواق والأحجام." action={<Button onClick={() => openEdit(null)}><Plus size={18} />إضافة منتج</Button>} /></div>
+        ) : filtered.length === 0 ? (
+          <p className="p-8 text-center text-sm text-slate-500">لا منتجات في هذا التصنيف.</p>
+        ) : (
+          <>
+            {/* desktop table */}
+            <div className="hidden overflow-x-auto lg:block">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-slate-100 bg-slate-50/60 text-xs text-slate-500">
+                    {['المنتج', 'الكمية المتوفرة', 'السعر', 'الصلاحية', 'الحالة', ''].map((h, i) => (
+                      <th key={i} className="whitespace-nowrap px-3 py-3 text-right font-semibold">{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {paged.slice.map(({ p, qty, st }) => (
+                    <tr key={p.id} className="transition-colors hover:bg-slate-50/70">
+                      <td className="px-3 py-3">
+                        <div className="flex items-center gap-3">
+                          <Thumb src={p.image} alt={p.name} />
+                          <div className="min-w-0">
+                            <div className="truncate font-bold text-slate-900">{p.name}</div>
+                            <div className="whitespace-nowrap text-xs text-slate-500">{[p.flavor, p.size, p.units_per_case ? `${p.units_per_case} وحدة` : ''].filter(Boolean).join(' · ') || '—'}</div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-3 py-3">
+                        <div className="mb-1 whitespace-nowrap font-bold tabular-nums text-slate-900">{num(qty)} <span className="text-xs font-medium text-slate-500">صندوق</span></div>
+                        <ProgressBar ratio={fillRatio(qty, p.min_stock)} tone={st === 'ok' ? 'green' : st === 'low' ? 'amber' : 'red'} />
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3 tabular-nums">
+                        <div className="font-semibold text-slate-900">{dzd(p.sale_price)}</div>
+                        <div className="text-xs text-slate-500">شراء {dzd(p.purchase_price)}</div>
+                      </td>
+                      <td className="px-3 py-3"><ExpiryCell date={p.expiry_date} /></td>
+                      <td className="px-3 py-3">
+                        <span title={st === 'low' ? `حد التنبيه ${p.min_stock} صندوق` : undefined}><Badge tone={STOCK_BADGE[st].tone}>{STOCK_BADGE[st].label}</Badge></span>
+                      </td>
+                      <td className="px-3 py-3">
+                        <div className="flex items-center justify-end gap-0.5">
+                          <button type="button" onClick={() => openEdit(p)} aria-label={`تعديل ${p.name}`} className="grid size-8 place-items-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"><Pencil size={16} /></button>
+                          <RowMenu items={menu(p)} />
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* phone cards */}
+            <div className="divide-y divide-slate-100 lg:hidden">
+              {paged.slice.map(({ p, qty, st }) => (
+                <div key={p.id} className="flex gap-3 p-4">
+                  <Thumb src={p.image} alt={p.name} />
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="truncate font-bold">{p.name}</div>
+                        <div className="text-xs text-slate-500">{[p.flavor, p.size].filter(Boolean).join(' · ') || '—'} · {dzd(p.sale_price)}</div>
+                      </div>
+                      <div className="flex shrink-0 items-center">
+                        <button type="button" onClick={() => openEdit(p)} aria-label={`تعديل ${p.name}`} className="grid size-8 place-items-center rounded-lg text-slate-500 hover:bg-slate-100"><Pencil size={16} /></button>
+                        <RowMenu items={menu(p)} />
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold tabular-nums">{num(qty)}</span>
+                      <ProgressBar ratio={fillRatio(qty, p.min_stock)} tone={st === 'ok' ? 'green' : st === 'low' ? 'amber' : 'red'} />
+                      <Badge tone={STOCK_BADGE[st].tone}>{STOCK_BADGE[st].label}</Badge>
+                    </div>
+                    {p.expiry_date && <div className="flex items-center gap-1.5 text-xs text-slate-500"><CalendarClock size={13} /><ExpiryCell date={p.expiry_date} /></div>}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <Pagination page={paged.page} pages={paged.pages} total={paged.total} from={paged.from} to={paged.to} onChange={paged.setPage} />
+          </>
         )}
-      </Modal>
+      </Card>
 
-      <Modal
-        open={!!confirm}
-        onClose={() => setConfirm(null)}
-        title="أرشفة المنتج"
-        footer={<>
-          <Button variant="danger" className="flex-1" onClick={doArchive}>أرشفة</Button>
-          <Button variant="secondary" onClick={() => setConfirm(null)}>إلغاء</Button>
-        </>}
-      >
+      {edit && <ProductForm product={edit.product} onClose={() => setEdit(null)} />}
+      {action && <StockAction kind={action.kind} productId={action.productId} products={products} stock={stock} onClose={() => setAction(null)} />}
+
+      <Modal open={!!confirm} onClose={() => setConfirm(null)} title="أرشفة المنتج"
+        footer={<><Button variant="danger" className="flex-1" onClick={doArchive}>أرشفة</Button><Button variant="secondary" onClick={() => setConfirm(null)}>إلغاء</Button></>}>
         <p className="text-sm text-slate-600">سيختفي «{confirm?.name}» من القوائم، وتبقى حركاته القديمة محفوظة.</p>
       </Modal>
     </>
