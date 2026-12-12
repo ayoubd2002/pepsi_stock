@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { format, startOfMonth } from 'date-fns'
-import { ArrowDownToLine, ArrowUpFromLine, ClipboardCheck, Download, PackageMinus, PackagePlus, Search, Trash2, Boxes, ListChecks } from 'lucide-react'
+import { ArrowDownToLine, ArrowUpFromLine, ClipboardCheck, Download, PackageMinus, PackagePlus, Search, Trash2, Boxes, ListChecks, History } from 'lucide-react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useRows } from '../../db/repo'
 import { db, type Product, type StockMovement, type StockType, type Worker, type Trip } from '../../db/schema'
@@ -15,7 +15,7 @@ import { dzd, num } from '../../lib/money'
 import { downloadCsv } from '../../lib/csv'
 import { cx } from '../../lib/cx'
 import StockAction, { type StockActionKind } from './StockAction'
-import DepotInventory from './DepotInventory'
+import DepotInventoryView from './DepotInventoryView'
 
 const TYPE: Record<StockType, { label: string; tone: 'green' | 'blue' | 'red' | 'amber' | 'default' }> = {
   purchase: { label: 'شراء', tone: 'green' },
@@ -31,8 +31,8 @@ async function loadAllProducts() {
   return db.products.toArray()
 }
 
-async function loadDepotName() {
-  return (await db.settings.toCollection().first())?.depot_name || 'ديبو المشروبات'
+async function loadDepot() {
+  return (await db.settings.toCollection().first()) ?? null
 }
 
 export default function Stock() {
@@ -53,8 +53,10 @@ export default function Stock() {
   const [from, setFrom] = useState(format(startOfMonth(new Date()), 'yyyy-MM-dd'))
   const [to, setTo] = useState(today())
   const [action, setAction] = useState<{ kind: StockActionKind } | null>(null)
-  const [showAll, setShowAll] = useState(false)
-  const depotName = useLiveQuery(loadDepotName, [], 'ديبو المشروبات')
+  const [params, setParams] = useSearchParams()
+  const view: 'moves' | 'products' = params.get('view') === 'products' ? 'products' : 'moves'
+  const setView = (v: 'moves' | 'products') => setParams(v === 'products' ? { view: 'products' } : {}, { replace: true })
+  const depot = useLiveQuery(loadDepot, [])
 
   const lo = from <= to ? from : to
   const hi = from <= to ? to : from
@@ -84,16 +86,31 @@ export default function Stock() {
   return (
     <>
       <PageHeader
-        title="حركة المخزون"
-        subtitle={<>من {dateLabel(lo)} إلى {dateLabel(hi)} · <Link to="/products" className="font-semibold text-brand-600 hover:underline">عرض الكميات الحالية</Link></>}
+        title="المخزون"
+        subtitle={view === 'products' ? 'كل المنتجات الموجودة في الديبو مع الكمية وتاريخ الانتهاء' : `حركات من ${dateLabel(lo)} إلى ${dateLabel(hi)}`}
         action={products.length > 0 && <>
-          <Button variant="secondary" className="border-brand-200 bg-brand-50 text-brand-700 hover:bg-brand-100" onClick={() => setShowAll(true)}><ListChecks size={16} />كل المنتجات في الديبو</Button>
           <Button onClick={() => openAction('purchase')}><PackagePlus size={16} />دخول سلعة</Button>
           <Button variant="secondary" onClick={() => openAction('damaged')}><PackageMinus size={16} />تالف</Button>
           <Button variant="secondary" onClick={() => openAction('adjust')}><ClipboardCheck size={16} />جرد</Button>
         </>}
       />
 
+      <div className="mb-4 inline-flex w-full rounded-2xl border border-slate-200 bg-white p-1 shadow-sm sm:w-auto">
+        {([
+          { v: 'moves', label: 'سجل الحركات', icon: <History size={17} /> },
+          { v: 'products', label: 'كل المنتجات في الديبو', icon: <ListChecks size={17} /> },
+        ] as const).map((t) => (
+          <button key={t.v} type="button" onClick={() => setView(t.v)}
+            className={cx('flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition-all sm:flex-none',
+              view === t.v ? 'bg-brand-600 text-white shadow-md shadow-brand-600/25' : 'text-slate-600 hover:bg-slate-50')}>
+            {t.icon}{t.label}
+          </button>
+        ))}
+      </div>
+
+      {view === 'products' ? (
+        <DepotInventoryView products={products} stock={stock} depot={depot} />
+      ) : (<>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <KpiCard label="دخول (شراء)" value={num(sumQty(['purchase']))} unit="صندوق" tone="green" icon={<ArrowDownToLine size={17} />} hint={`${count('purchase')} عملية`} />
         <KpiCard label="خروج للخرجات" value={num(sumQty(['load']) - sumQty(['return']))} unit="صندوق" icon={<ArrowUpFromLine size={17} />} hint={`محمّل ${num(sumQty(['load']))} · راجع ${num(sumQty(['return']))}`} />
@@ -174,7 +191,8 @@ export default function Stock() {
         )}
       </Card>
 
-      {showAll && <DepotInventory products={products} stock={stock} depotName={depotName} onClose={() => setShowAll(false)} />}
+      </>)}
+
       {action && <StockAction kind={action.kind} products={products} stock={stock} onClose={() => setAction(null)} />}
     </>
   )
