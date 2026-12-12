@@ -1,9 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Lock, ShieldCheck } from 'lucide-react'
-import { cloudConfigured, supabase } from '../lib/supabase'
-import { Button, Input } from './ui'
 import PinPad from './PinPad'
-import { checkPin, hasPin, pinSkipped, removePin, setPin, skipPin } from '../lib/pin'
+import { checkPin, hasPin, pinSkipped, setPin, skipPin } from '../lib/pin'
 import { unlockApp, useLocked } from '../lib/lock'
 
 type Mode = 'setup' | 'confirm'
@@ -34,8 +32,6 @@ function Shell({ icon, title, subtitle, children }: { icon: ReactNode; title: st
 function Unlock() {
   const [err, setErr] = useState(0)
   const [tries, setTries] = useState(0)
-  const [forgot, setForgot] = useState(false)
-  if (forgot) return <ForgotPin onBack={() => setForgot(false)} />
   return (
     <Shell icon={<Lock size={26} />} title="أدخل الرمز" subtitle={tries ? `رمز خاطئ (${tries})` : 'لفتح التطبيق'}>
       <PinPad
@@ -45,41 +41,6 @@ function Unlock() {
           else { setErr((e) => e + 1); setTries((t) => t + 1) }
         }}
       />
-      {cloudConfigured && (
-        <button className="text-sm font-semibold text-slate-500 hover:text-slate-800" onClick={() => setForgot(true)}>نسيت الرمز؟</button>
-      )}
-    </Shell>
-  )
-}
-
-/** Reset the PIN by proving ownership of the cloud account (needs internet). */
-function ForgotPin({ onBack }: { onBack: () => void }) {
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [msg, setMsg] = useState('')
-  const [busy, setBusy] = useState(false)
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault()
-    if (!supabase) return
-    setBusy(true)
-    setMsg('')
-    const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password })
-    setBusy(false)
-    if (error) { setMsg(navigator.onLine ? 'الإيميل أو كلمة السر غير صحيحة' : 'يحتاج اتصالًا بالإنترنت'); return }
-    removePin()
-    unlockApp()
-  }
-
-  return (
-    <Shell icon={<Lock size={26} />} title="إعادة تعيين الرمز" subtitle="سجّل الدخول بحساب السحابة لإزالة الرمز">
-      <form onSubmit={submit} className="w-full max-w-xs space-y-3">
-        <Input type="email" dir="ltr" placeholder="الإيميل" value={email} onChange={(e) => setEmail(e.target.value)} />
-        <Input type="password" dir="ltr" placeholder="كلمة السر" value={password} onChange={(e) => setPassword(e.target.value)} />
-        {msg && <p className="text-sm text-rose-600">{msg}</p>}
-        <Button type="submit" className="w-full" disabled={busy}>تأكيد</Button>
-        <Button variant="ghost" className="w-full" onClick={onBack}>رجوع</Button>
-      </form>
     </Shell>
   )
 }
@@ -103,7 +64,7 @@ export function SetupPin({ onDone, onCancel }: { onDone: () => void; onCancel?: 
           else { setErr((e) => e + 1); setMode('setup'); setFirst('') }
         }}
       />
-      <div className="max-w-xs text-center text-xs text-slate-500">احفظ الرمز جيدًا: لا يمكن استرجاعه إن نُسي إلا بتسجيل الدخول إلى الحساب السحابي.</div>
+      <div className="max-w-xs text-center text-xs text-slate-500">احفظ الرمز جيدًا: إن نُسي، امسح بيانات الموقع من إعدادات المتصفح، وترجع البيانات المتزامنة من السحابة.</div>
       <button
         className="text-sm font-semibold text-slate-500 hover:text-slate-800"
         onClick={() => { if (onCancel) onCancel(); else { skipPin(); onDone() } }}

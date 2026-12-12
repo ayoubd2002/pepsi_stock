@@ -2,19 +2,17 @@ import { useSyncExternalStore } from 'react'
 import { db, SYNCED_TABLES, type TableName } from './schema'
 import { supabase } from '../lib/supabase'
 
-export type SyncPhase = 'disabled' | 'signed_out' | 'idle' | 'syncing' | 'error'
+export type SyncPhase = 'disabled' | 'idle' | 'syncing' | 'error'
 export interface SyncStatus {
   phase: SyncPhase
   lastSync: string | null
   error: string | null
-  email: string | null
 }
 
 let status: SyncStatus = {
-  phase: supabase ? 'signed_out' : 'disabled',
+  phase: supabase ? 'idle' : 'disabled',
   lastSync: localStorage.getItem('depot.lastSync'),
   error: null,
-  email: null,
 }
 const subs = new Set<() => void>()
 function setStatus(patch: Partial<SyncStatus>) {
@@ -108,10 +106,8 @@ export function syncNow(): Promise<void> {
       do {
         again = false
         if (!supabase) return
-        const { data } = await supabase.auth.getSession()
-        if (!data.session) { setStatus({ phase: 'signed_out', email: null }); return }
         if (!navigator.onLine) { setStatus({ phase: 'idle' }); return }
-        setStatus({ phase: 'syncing', email: data.session.user.email ?? null })
+        setStatus({ phase: 'syncing' })
         await push()
         await pull()
         const now = new Date().toISOString()
@@ -138,24 +134,8 @@ let started = false
 export function startSync() {
   if (started || !supabase) return
   started = true
-  supabase.auth.onAuthStateChange((_event, session) => {
-    setStatus({ email: session?.user.email ?? null, phase: session ? status.phase === 'signed_out' ? 'idle' : status.phase : 'signed_out' })
-    if (session) scheduleSoon()
-  })
   window.addEventListener('online', () => void syncNow())
   setInterval(() => void syncNow(), 30_000)
   db.outbox.hook('creating', () => { scheduleSoon() })
   void syncNow()
-}
-
-export async function signIn(email: string, password: string) {
-  if (!supabase) throw new Error('not configured')
-  const { error } = await supabase.auth.signInWithPassword({ email, password })
-  if (error) throw error
-  void syncNow()
-}
-
-export async function signOut() {
-  await supabase?.auth.signOut()
-  setStatus({ phase: 'signed_out', email: null })
 }

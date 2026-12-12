@@ -33,7 +33,7 @@ function SyncBadge() {
   let tone = 'bg-emerald-50 text-emerald-700'
   let icon = <Cloud size={14} />
   let label = 'متزامن'
-  if (sync.phase === 'disabled' || sync.phase === 'signed_out') {
+  if (sync.phase === 'disabled') {
     tone = 'bg-slate-100 text-slate-600'; icon = <HardDrive size={14} />; label = 'محلي'
   } else if (!online) {
     tone = 'bg-amber-50 text-amber-700'; icon = <CloudOff size={14} />; label = 'بدون إنترنت'
