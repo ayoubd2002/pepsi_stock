@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { format, startOfMonth } from 'date-fns'
-import { ArrowDownToLine, ArrowUpFromLine, ClipboardCheck, Download, PackageMinus, PackagePlus, Search, Trash2, Boxes } from 'lucide-react'
+import { ArrowDownToLine, ArrowUpFromLine, ClipboardCheck, Download, PackageMinus, PackagePlus, Search, Trash2, Boxes, ListChecks } from 'lucide-react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useRows } from '../../db/repo'
 import { db, type Product, type StockMovement, type StockType, type Worker, type Trip } from '../../db/schema'
@@ -15,6 +15,7 @@ import { dzd, num } from '../../lib/money'
 import { downloadCsv } from '../../lib/csv'
 import { cx } from '../../lib/cx'
 import StockAction, { type StockActionKind } from './StockAction'
+import DepotInventory from './DepotInventory'
 
 const TYPE: Record<StockType, { label: string; tone: 'green' | 'blue' | 'red' | 'amber' | 'default' }> = {
   purchase: { label: 'شراء', tone: 'green' },
@@ -28,6 +29,10 @@ type Tab = 'all' | StockType
 
 async function loadAllProducts() {
   return db.products.toArray()
+}
+
+async function loadDepotName() {
+  return (await db.settings.toCollection().first())?.depot_name || 'ديبو المشروبات'
 }
 
 export default function Stock() {
@@ -48,6 +53,8 @@ export default function Stock() {
   const [from, setFrom] = useState(format(startOfMonth(new Date()), 'yyyy-MM-dd'))
   const [to, setTo] = useState(today())
   const [action, setAction] = useState<{ kind: StockActionKind } | null>(null)
+  const [showAll, setShowAll] = useState(false)
+  const depotName = useLiveQuery(loadDepotName, [], 'ديبو المشروبات')
 
   const lo = from <= to ? from : to
   const hi = from <= to ? to : from
@@ -80,6 +87,7 @@ export default function Stock() {
         title="حركة المخزون"
         subtitle={<>من {dateLabel(lo)} إلى {dateLabel(hi)} · <Link to="/products" className="font-semibold text-brand-600 hover:underline">عرض الكميات الحالية</Link></>}
         action={products.length > 0 && <>
+          <Button variant="secondary" className="border-brand-200 bg-brand-50 text-brand-700 hover:bg-brand-100" onClick={() => setShowAll(true)}><ListChecks size={16} />كل المنتجات في الديبو</Button>
           <Button onClick={() => openAction('purchase')}><PackagePlus size={16} />دخول سلعة</Button>
           <Button variant="secondary" onClick={() => openAction('damaged')}><PackageMinus size={16} />تالف</Button>
           <Button variant="secondary" onClick={() => openAction('adjust')}><ClipboardCheck size={16} />جرد</Button>
@@ -166,6 +174,7 @@ export default function Stock() {
         )}
       </Card>
 
+      {showAll && <DepotInventory products={products} stock={stock} depotName={depotName} onClose={() => setShowAll(false)} />}
       {action && <StockAction kind={action.kind} products={products} stock={stock} onClose={() => setAction(null)} />}
     </>
   )

@@ -98,6 +98,8 @@ export function Modal({
   children,
   footer,
   wide,
+  printable,
+  autoFocus = true,
 }: {
   open: boolean
   onClose: () => void
@@ -105,6 +107,10 @@ export function Modal({
   children: ReactNode
   footer?: ReactNode
   wide?: boolean
+  /** print only this window (hides the page behind it) */
+  printable?: boolean
+  /** focus the first field when opening (off for read-only lists, so phones don't pop the keyboard) */
+  autoFocus?: boolean
 }) {
   const panel = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -114,32 +120,33 @@ export function Modal({
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     // focus first field for fast entry
-    requestAnimationFrame(() => panel.current?.querySelector<HTMLElement>('input,select,textarea')?.focus())
+    if (autoFocus) requestAnimationFrame(() => panel.current?.querySelector<HTMLElement>('input,select,textarea')?.focus())
     return () => {
       document.removeEventListener('keydown', onKey)
       document.body.style.overflow = prev
     }
-  }, [open, onClose])
+  }, [open, onClose, autoFocus])
 
   if (!open) return null
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center" role="dialog" aria-modal="true" aria-label={title}>
+    <div className={cx('fixed inset-0 z-50 flex items-end sm:items-center justify-center', printable && 'print-root')} role="dialog" aria-modal="true" aria-label={title}>
       <div className="fade-in absolute inset-0 bg-slate-900/40 backdrop-blur-[2px]" onClick={onClose} />
       <div
         ref={panel}
         className={cx(
           'sheet-in sm:pop-in relative flex max-h-[92dvh] w-full flex-col rounded-t-3xl sm:rounded-2xl bg-white shadow-2xl',
           wide ? 'sm:max-w-2xl' : 'sm:max-w-md',
+          printable && 'print-panel',
         )}
       >
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
           <h2 className="text-lg font-bold">{title}</h2>
-          <button onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600" aria-label="إغلاق">
+          <button onClick={onClose} className="no-print rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600" aria-label="إغلاق">
             <X size={20} />
           </button>
         </div>
         <div className="overflow-y-auto px-5 py-4 space-y-4">{children}</div>
-        {footer && <div className="flex gap-2 border-t border-slate-100 px-5 py-3 pb-safe">{footer}</div>}
+        {footer && <div className="no-print flex gap-2 border-t border-slate-100 px-5 py-3 pb-safe">{footer}</div>}
       </div>
     </div>,
     document.body,

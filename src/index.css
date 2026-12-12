@@ -59,3 +59,13 @@ input[type="number"] { -moz-appearance: textfield; }
   40%, 60% { transform: translateX(8px); }
 }
 .shake { animation: shake .4s both; }
+
+/* Print only a "printable" modal: hide the app behind it and let the list flow over pages. */
+@media print {
+  body:has(.print-root) > #root { display: none !important; }
+  .print-root { position: static !important; display: block !important; }
+  .print-root > .fade-in { display: none !important; }
+  .print-panel { max-height: none !important; max-width: none !important; box-shadow: none !important; border-radius: 0 !important; animation: none !important; }
+  .print-panel .overflow-y-auto { overflow: visible !important; }
+  .print-panel tr { break-inside: avoid; }
+}
