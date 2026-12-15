@@ -1,17 +1,18 @@
 import { useRef, useState } from 'react'
 import { Camera, Trash2 } from 'lucide-react'
 import { save } from '../../db/repo'
-import type { Product } from '../../db/schema'
+import type { Product, StockMovement } from '../../db/schema'
 import { Button, Field, Input, Modal, NumInput } from '../../components/ui'
 import { Thumb } from '../../components/table'
 import { toast } from '../../components/toast'
 import { compressImage } from '../../lib/image'
 import { toInt } from '../../lib/money'
+import { today } from '../../lib/dates'
 
 type Form = {
   name: string; flavor: string; size: string; units_per_case: string
   sale_price: string; purchase_price: string; min_stock: string
-  expiry_date: string; image: string | null
+  expiry_date: string; image: string | null; qty: string
 }
 
 function toForm(p?: Product | null): Form {
@@ -19,7 +20,7 @@ function toForm(p?: Product | null): Form {
     name: p?.name ?? '', flavor: p?.flavor ?? '', size: p?.size ?? '',
     units_per_case: p ? String(p.units_per_case) : '', sale_price: p ? String(p.sale_price) : '',
     purchase_price: p ? String(p.purchase_price) : '', min_stock: p ? String(p.min_stock) : '',
-    expiry_date: p?.expiry_date ?? '', image: p?.image ?? null,
+    expiry_date: p?.expiry_date ?? '', image: p?.image ?? null, qty: '',
   }
 }
 
@@ -48,13 +49,21 @@ export default function ProductForm({ product, onClose }: { product: Product | n
     if (!f.name.trim()) return toast('اكتب اسم المنتج', true)
     if (toInt(f.sale_price) <= 0) return toast('سعر البيع مطلوب', true)
     setBusy(true)
-    await save<Product>('products', {
+    const qty = toInt(f.qty)
+    if (qty < 0) { setBusy(false); return toast('الكمية لا يمكن أن تكون سالبة', true) }
+    const id = await save<Product>('products', {
       ...(product ? { id: product.id } : {}),
       name: f.name.trim(), flavor: f.flavor.trim(), size: f.size.trim(),
       units_per_case: toInt(f.units_per_case), sale_price: toInt(f.sale_price),
       purchase_price: toInt(f.purchase_price), min_stock: toInt(f.min_stock),
       expiry_date: f.expiry_date || null, image: f.image,
     })
+    // Opening stock: recorded as a count (جرد), not a purchase, so it doesn't inflate purchase stats.
+    if (!product && qty > 0) {
+      await save<StockMovement>('stock_movements', {
+        product_id: id, qty, type: 'adjust', unit_cost: toInt(f.purchase_price), date: today(), note: 'مخزون أولي',
+      })
+    }
     toast(product ? 'تم تعديل المنتج' : 'تمت إضافة المنتج')
     onClose()
   }
@@ -82,6 +91,7 @@ export default function ProductForm({ product, onClose }: { product: Product | n
           <Field label="سعر الشراء للصندوق (دج)">{(id) => <NumInput id={id} value={f.purchase_price} onChange={set('purchase_price')} />}</Field>
           <Field label="وحدات في الصندوق">{(id) => <NumInput id={id} value={f.units_per_case} onChange={set('units_per_case')} />}</Field>
           <Field label="حد التنبيه (صناديق)">{(id) => <NumInput id={id} value={f.min_stock} onChange={set('min_stock')} />}</Field>
+          {!product && <div className="col-span-2"><Field label="الكمية الموجودة في المخزون (صناديق)" hint="اختياري — عدد الصناديق التي عندك الآن">{(id) => <NumInput id={id} value={f.qty} onChange={set('qty')} placeholder="0" />}</Field></div>}
           <div className="col-span-2"><Field label="تاريخ انتهاء الصلاحية" hint="اختياري — يظهر تنبيه قبل 30 يومًا من الانتهاء">{(id) => <Input id={id} type="date" value={f.expiry_date} onChange={set('expiry_date')} />}</Field></div>
         </div>
       </form>
