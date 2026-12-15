@@ -10,7 +10,7 @@ import { toInt } from '../../lib/money'
 import { today } from '../../lib/dates'
 
 type Form = {
-  name: string; flavor: string; size: string; units_per_case: string
+  name: string; flavor: string; size: string
   sale_price: string; purchase_price: string; min_stock: string
   expiry_date: string; image: string | null; qty: string
 }
@@ -18,7 +18,7 @@ type Form = {
 function toForm(p?: Product | null): Form {
   return {
     name: p?.name ?? '', flavor: p?.flavor ?? '', size: p?.size ?? '',
-    units_per_case: p ? String(p.units_per_case) : '', sale_price: p ? String(p.sale_price) : '',
+    sale_price: p ? String(p.sale_price) : '',
     purchase_price: p ? String(p.purchase_price) : '', min_stock: p ? String(p.min_stock) : '',
     expiry_date: p?.expiry_date ?? '', image: p?.image ?? null, qty: '',
   }
@@ -54,7 +54,7 @@ export default function ProductForm({ product, onClose }: { product: Product | n
     const id = await save<Product>('products', {
       ...(product ? { id: product.id } : {}),
       name: f.name.trim(), flavor: f.flavor.trim(), size: f.size.trim(),
-      units_per_case: toInt(f.units_per_case), sale_price: toInt(f.sale_price),
+      units_per_case: product?.units_per_case ?? 0, sale_price: toInt(f.sale_price),
       purchase_price: toInt(f.purchase_price), min_stock: toInt(f.min_stock),
       expiry_date: f.expiry_date || null, image: f.image,
     })
@@ -89,8 +89,7 @@ export default function ProductForm({ product, onClose }: { product: Product | n
           <Field label="الحجم">{(id) => <Input id={id} value={f.size} onChange={set('size')} placeholder="1.5L" />}</Field>
           <Field label="سعر البيع للصندوق (دج)">{(id) => <NumInput id={id} value={f.sale_price} onChange={set('sale_price')} />}</Field>
           <Field label="سعر الشراء للصندوق (دج)">{(id) => <NumInput id={id} value={f.purchase_price} onChange={set('purchase_price')} />}</Field>
-          <Field label="وحدات في الصندوق">{(id) => <NumInput id={id} value={f.units_per_case} onChange={set('units_per_case')} />}</Field>
-          <Field label="حد التنبيه (صناديق)">{(id) => <NumInput id={id} value={f.min_stock} onChange={set('min_stock')} />}</Field>
+          <div className="col-span-2"><Field label="حد التنبيه (صناديق)">{(id) => <NumInput id={id} value={f.min_stock} onChange={set('min_stock')} />}</Field></div>
           {!product && <div className="col-span-2"><Field label="الكمية الموجودة في المخزون (صناديق)" hint="اختياري — عدد الصناديق التي عندك الآن">{(id) => <NumInput id={id} value={f.qty} onChange={set('qty')} placeholder="0" />}</Field></div>}
           <div className="col-span-2"><Field label="تاريخ انتهاء الصلاحية" hint="اختياري — يظهر تنبيه قبل 30 يومًا من الانتهاء">{(id) => <Input id={id} type="date" value={f.expiry_date} onChange={set('expiry_date')} />}</Field></div>
         </div>

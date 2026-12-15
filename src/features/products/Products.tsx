@@ -145,7 +145,7 @@ export default function Products() {
                           <Thumb src={p.image} alt={p.name} />
                           <div className="min-w-0">
                             <div className="truncate font-bold text-slate-900">{p.name}</div>
-                            <div className="whitespace-nowrap text-xs text-slate-500">{[p.flavor, p.size, p.units_per_case ? `${p.units_per_case} وحدة` : ''].filter(Boolean).join(' · ') || '—'}</div>
+                            <div className="whitespace-nowrap text-xs text-slate-500">{[p.flavor, p.size].filter(Boolean).join(' · ') || '—'}</div>
                           </div>
                         </div>
                       </td>
