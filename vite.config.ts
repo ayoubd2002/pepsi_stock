@@ -39,6 +39,8 @@ export default defineConfig({
         // never cache Supabase API calls
         navigateFallbackDenylist: [/^\/rest\//, /^\/auth\//],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
+        // tapping a notification opens the app
+        importScripts: ['sw-notify.js'],
       },
     }),
   ],

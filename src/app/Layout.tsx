@@ -12,6 +12,7 @@ import { useOnline } from '../lib/useOnline'
 import { useSyncStatus, syncNow } from '../db/sync'
 import { lockApp } from '../lib/lock'
 import { hasPin } from '../lib/pin'
+import { AlertAnnouncer, NotificationBell } from '../components/Notifications'
 
 const NAV = [
   { to: '/', label: 'الرئيسية', icon: Home, main: true },
@@ -79,15 +80,17 @@ export default function Layout() {
   return (
     <div className="min-h-dvh md:flex">
       <Toaster />
+      <AlertAnnouncer />
 
       {/* Desktop sidebar */}
       <aside className="no-print hidden md:flex sticky top-0 h-dvh w-60 shrink-0 flex-col border-l border-slate-200 bg-white">
         <div className="flex items-center gap-2.5 px-5 py-5">
           <div className="grid size-9 place-items-center rounded-xl bg-brand-600 text-white"><Truck size={18} /></div>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <div className="truncate font-bold text-slate-900">{name}</div>
             <div className="text-xs text-slate-500">إدارة الديبو</div>
           </div>
+          <NotificationBell />
         </div>
         <nav className="flex-1 space-y-0.5 px-3">
           {NAV.map((n) => (
@@ -116,7 +119,7 @@ export default function Layout() {
           <div className="grid size-8 place-items-center rounded-lg bg-brand-600 text-white"><Truck size={16} /></div>
           <span className="font-bold">{name}</span>
         </div>
-        <div className="flex items-center gap-1"><LockButton /><SyncBadge /></div>
+        <div className="flex items-center gap-1"><NotificationBell /><LockButton /><SyncBadge /></div>
       </header>
 
       <main className="min-w-0 flex-1 px-4 py-5 pb-28 md:px-8 md:py-8 md:pb-8">

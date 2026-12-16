@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { CloudUpload, Download, KeyRound, RefreshCw, Save, ShieldOff } from 'lucide-react'
+import { Bell, BellOff, CloudUpload, Download, KeyRound, RefreshCw, Save, ShieldOff, Volume2, VolumeX } from 'lucide-react'
+import { enableSystem, playChime, setNotify, systemSupport, useNotify, type SystemSupport } from '../../lib/notify'
+import { cx } from '../../lib/cx'
 import { db, SYNCED_TABLES, type Settings as S } from '../../db/schema'
 import { save, usePendingCount } from '../../db/repo'
 import { syncNow, useSyncStatus } from '../../db/sync'
@@ -63,6 +65,7 @@ export default function Settings() {
           </Card>
         </div>
         <div className="space-y-4">
+          <NotificationsCard />
           <CloudCard />
           <Card className="p-5">
             <h2 className="mb-2 font-bold">نسخة احتياطية</h2>
@@ -130,6 +133,62 @@ function DepotForm({ initial }: { initial: S | null }) {
         <Field label="العنوان">{(id) => <Input id={id} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />}</Field>
         <Button type="submit"><Save size={18} />حفظ</Button>
       </form>
+    </Card>
+  )
+}
+
+function Switch({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
+  return (
+    <button type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled} onClick={() => onChange(!checked)}
+      className={cx('relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:opacity-40', checked ? 'bg-brand-600' : 'bg-slate-300')}>
+      <span className={cx('absolute top-0.5 size-6 rounded-full bg-white shadow transition-all', checked ? 'left-0.5' : 'left-[22px]')} />
+    </button>
+  )
+}
+
+function NotificationsCard() {
+  const n = useNotify()
+  const [perm, setPerm] = useState<SystemSupport>(systemSupport)
+  const systemOn = n.system && perm === 'granted'
+
+  async function toggleSystem(on: boolean) {
+    if (!on) return setNotify({ system: false })
+    const res = await enableSystem()
+    setPerm(res)
+    if (res === 'granted') toast('تم تفعيل إشعارات الجهاز')
+    else if (res === 'denied') toast('رفض المتصفح الإشعارات. فعّلها من إعدادات المتصفح لهذا الموقع', true)
+  }
+
+  return (
+    <Card className="p-5">
+      <h2 className="mb-1 font-bold">الإشعارات</h2>
+      <p className="mb-4 text-sm text-slate-600">تنبيه عند نفاد منتج، أو نزوله تحت حد التنبيه، أو اقتراب انتهاء صلاحيته (30 يومًا) أو انتهائها.</p>
+
+      <div className="divide-y divide-slate-100 rounded-xl border border-slate-100">
+        <div className="flex items-center gap-3 p-3">
+          <span className="grid size-9 place-items-center rounded-xl bg-brand-50 text-brand-700">{n.sound ? <Volume2 size={18} /> : <VolumeX size={18} />}</span>
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-semibold text-slate-800">صوت الإشعارات</div>
+            <div className="text-xs text-slate-500">{n.sound ? 'مفعّل: رنّة عند كل تنبيه جديد' : 'معطّل: بدون صوت'}</div>
+          </div>
+          <Button size="sm" variant="ghost" onClick={playChime} disabled={!n.sound}>تجربة</Button>
+          <Switch label="صوت الإشعارات" checked={n.sound} onChange={(v) => { setNotify({ sound: v }); if (v) playChime() }} />
+        </div>
+
+        <div className="flex items-center gap-3 p-3">
+          <span className="grid size-9 place-items-center rounded-xl bg-brand-50 text-brand-700">{systemOn ? <Bell size={18} /> : <BellOff size={18} />}</span>
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-semibold text-slate-800">إشعارات الجهاز</div>
+            <div className="text-xs text-slate-500">
+              {perm === 'unsupported' ? 'غير مدعومة في هذا المتصفح. على iPhone ثبّت التطبيق أولاً (مشاركة ← إضافة إلى الشاشة الرئيسية).'
+                : perm === 'denied' ? 'مرفوضة من المتصفح. اسمح بالإشعارات لهذا الموقع من إعدادات المتصفح.'
+                : systemOn ? 'تظهر في شريط إشعارات الهاتف أو الحاسوب.' : 'إظهار التنبيهات في شريط إشعارات الهاتف أو الحاسوب.'}
+            </div>
+          </div>
+          <Switch label="إشعارات الجهاز" checked={systemOn} disabled={perm === 'unsupported' || perm === 'denied'} onChange={toggleSystem} />
+        </div>
+      </div>
+      <p className="mt-3 text-xs text-slate-500">الإعداد خاص بهذا الجهاز. تصل الإشعارات عندما يكون التطبيق مفتوحًا أو في الخلفية.</p>
     </Card>
   )
 }
