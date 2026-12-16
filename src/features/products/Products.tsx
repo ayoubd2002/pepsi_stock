@@ -1,10 +1,14 @@
 import { useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Archive, ClipboardCheck, Coins, Download, Package, PackageMinus, PackagePlus, PackageX, Pencil, Plus, Search, CalendarClock, FileUp, Loader2 } from 'lucide-react'
+import { AlertTriangle, Archive, ClipboardCheck, Coins, Download, Package, PackageMinus, PackagePlus, PackageX, Pencil, Plus, Search, CalendarClock, FileUp, Loader2, FileText } from 'lucide-react'
 import { archive, useRows } from '../../db/repo'
 import type { Product, StockMovement } from '../../db/schema'
 import { Badge, Button, Card, Empty, Input, Modal, PageHeader } from '../../components/ui'
-import { KpiCard, Pagination, ProgressBar, RowMenu, TabBar, Thumb } from '../../components/table'
-import { usePaged } from '../../lib/usePaged'
+import { KpiCard, ProgressBar, RowMenu, TabBar, Thumb } from '../../components/table'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { db } from '../../db/schema'
+import { groupBySize, sizeInfo } from '../../logic/sizes'
+import { buildInventoryPdf, openPdf } from '../../lib/inventoryPdf'
+import { cx } from '../../lib/cx'
 import { toast } from '../../components/toast'
 import { stockByProduct } from '../../logic/stock'
 import { daysToExpiry, expiryState, fillRatio, stockState, stockValue, type ExpiryState, type StockState } from '../../logic/inventory'
@@ -37,11 +41,18 @@ function ExpiryCell({ date }: { date?: string | null }) {
   )
 }
 
+async function loadDepot() {
+  return (await db.settings.toCollection().first()) ?? null
+}
+
 export default function Products() {
   const products = useRows<Product>('products')
   const movements = useRows<StockMovement>('stock_movements')
   const stock = useMemo(() => stockByProduct(movements), [movements])
+  const depot = useLiveQuery(loadDepot, [])
   const [tab, setTab] = useState<Tab>('all')
+  const [size, setSize] = useState('') // size key, '' = all sizes
+  const [pdfBusy, setPdfBusy] = useState(false)
   const [q, setQ] = useState('')
   const [edit, setEdit] = useState<{ product: Product | null } | null>(null)
   const [action, setAction] = useState<{ kind: StockActionKind; productId?: string } | null>(null)
@@ -65,11 +76,14 @@ export default function Products() {
     expiry: rows.filter((r) => r.ex === 'soon' || r.ex === 'expired').length,
   }
 
+  const sizes = useMemo(() => groupBySize(rows, (r) => r.p.size).map((g) => ({ ...g.size, count: g.items.length })), [rows])
+  const activeSize = sizes.some((x) => x.key === size) ? size : ''
   const needle = q.trim().toLowerCase()
   const filtered = rows.filter((r) =>
     (tab === 'all' || (tab === 'expiry' ? r.ex === 'soon' || r.ex === 'expired' : r.st === tab)) &&
+    (!activeSize || sizeInfo(r.p.size).key === activeSize) &&
     (!needle || [r.p.name, r.p.flavor, r.p.size].some((s) => s.toLowerCase().includes(needle))))
-  const paged = usePaged(filtered, 10)
+  const groups = groupBySize(filtered, (r) => r.p.size)
 
   const openEdit = (product: Product | null) => setEdit({ product })
   const openAction = (kind: StockActionKind, productId?: string) => setAction({ kind, productId })
@@ -96,6 +110,23 @@ export default function Products() {
     } finally {
       setReading(false)
     }
+  }
+
+  function stockPdf() {
+    if (pdfBusy) return
+    setPdfBusy(true)
+    const label = sizes.find((x) => x.key === activeSize)?.label
+    openPdf(
+      () => buildInventoryPdf({
+        depotName: depot?.depot_name || 'ديبو المشروبات', depotPhone: depot?.phone, depotAddress: depot?.address,
+        rows: filtered.map(({ p, qty }) => ({ p, qty })),
+        scope: [label && `الحجم: ${label}`, tab !== 'all' && `الحالة: ${({ ok: 'متوفر', low: 'منخفض', out: 'نفد', expiry: 'الصلاحية' } as const)[tab]}`, needle && `بحث: ${q.trim()}`].filter(Boolean).join(' · '),
+      }),
+      `المخزون-${label ? label.replace(/\s/g, '') + '-' : ''}${today()}.pdf`,
+    ).then(
+      (how) => toast(how === 'opened' ? 'تم فتح ملف PDF' : 'تم تحميل ملف PDF'),
+      () => toast('تعذّر إنشاء ملف PDF', true),
+    ).finally(() => setPdfBusy(false))
   }
 
   async function doArchive() {
@@ -125,7 +156,7 @@ export default function Products() {
 
       <Card className="mt-4 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-4">
-          <TabBar value={tab} onChange={(t) => { setTab(t); paged.setPage(1) }} tabs={[
+          <TabBar value={tab} onChange={setTab} tabs={[
             { value: 'all', label: 'الكل', count: counts.all },
             { value: 'ok', label: 'متوفر', count: counts.ok },
             { value: 'low', label: 'منخفض', count: counts.low },
@@ -135,15 +166,29 @@ export default function Products() {
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
               <Search size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <Input value={q} onChange={(e) => { setQ(e.target.value); paged.setPage(1) }} placeholder="بحث عن منتج" className="w-48 pr-9" />
+              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="بحث عن منتج" className="w-48 pr-9" />
             </div>
+            <Button onClick={stockPdf} disabled={pdfBusy || filtered.length === 0}>{pdfBusy ? <Loader2 size={16} className="animate-spin" /> : <FileText size={16} />}عرض المخزون PDF</Button>
             <Button variant="secondary" onClick={() => fileInput.current?.click()} disabled={reading}>{reading ? <Loader2 size={16} className="animate-spin" /> : <FileUp size={16} />}استيراد Excel</Button>
             <input ref={fileInput} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={pickExcel} />
             <Button variant="secondary" onClick={exportExcel} disabled={filtered.length === 0}><Download size={16} />تصدير Excel</Button>
             <Button variant="secondary" onClick={() => openAction('purchase')} disabled={products.length === 0}><PackagePlus size={16} />دخول سلعة</Button>
-            <Button onClick={() => openEdit(null)}><Plus size={16} />منتج جديد</Button>
+            <Button variant="secondary" onClick={() => openEdit(null)}><Plus size={16} />منتج جديد</Button>
           </div>
         </div>
+
+        {sizes.length > 1 && (
+          <div className="flex gap-2 overflow-x-auto border-b border-slate-100 px-4 py-3" role="group" aria-label="فلترة حسب الحجم">
+            {[{ key: '', label: 'كل الأحجام', count: rows.length }, ...sizes].map((x) => (
+              <button key={x.key || 'all'} type="button" onClick={() => setSize(x.key)} aria-pressed={activeSize === x.key}
+                className={cx('shrink-0 rounded-full border px-3 py-1.5 text-sm font-semibold transition',
+                  activeSize === x.key ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50')}>
+                <span dir="ltr">{x.label}</span>
+                <span className={cx('mr-1.5 text-xs', activeSize === x.key ? 'text-white/80' : 'text-slate-400')}>{x.count}</span>
+              </button>
+            ))}
+          </div>
+        )}
 
         {products.length === 0 ? (
           <div className="p-6"><Empty icon={<Package size={40} />} text="لا توجد منتجات بعد. ابدأ بإضافة الأذواق والأحجام." action={<Button onClick={() => openEdit(null)}><Plus size={18} />إضافة منتج</Button>} /></div>
@@ -161,8 +206,17 @@ export default function Products() {
                     ))}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {paged.slice.map(({ p, qty, st }) => (
+                {groups.map((g) => (
+                <tbody key={g.size.key || 'none'} className="divide-y divide-slate-100">
+                  <tr className="bg-slate-100/80">
+                    <td colSpan={6} className="px-3 py-2">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="font-extrabold text-slate-800" dir="ltr">{g.size.label}</span>
+                        <span className="text-xs font-semibold text-slate-500">{num(g.items.length)} منتج · {num(g.items.reduce((t, r) => t + Math.max(0, r.qty), 0))} صندوق</span>
+                      </div>
+                    </td>
+                  </tr>
+                  {g.items.map(({ p, qty, st }) => (
                     <tr key={p.id} className="transition-colors hover:bg-slate-50/70">
                       <td className="px-3 py-3">
                         <div className="flex items-center gap-3">
@@ -194,12 +248,20 @@ export default function Products() {
                     </tr>
                   ))}
                 </tbody>
+                ))}
               </table>
             </div>
 
             {/* phone cards */}
-            <div className="divide-y divide-slate-100 lg:hidden">
-              {paged.slice.map(({ p, qty, st }) => (
+            <div className="lg:hidden">
+              {groups.map((g) => (
+              <div key={g.size.key || 'none'}>
+              <div className="sticky top-0 z-10 flex items-center justify-between bg-slate-100 px-4 py-2">
+                <span className="font-extrabold text-slate-800" dir="ltr">{g.size.label}</span>
+                <span className="text-xs font-semibold text-slate-500">{num(g.items.length)} منتج · {num(g.items.reduce((t, r) => t + Math.max(0, r.qty), 0))} صندوق</span>
+              </div>
+              <div className="divide-y divide-slate-100">
+              {g.items.map(({ p, qty, st }) => (
                 <div key={p.id} className="flex gap-3 p-4">
                   <Thumb src={p.image} alt={p.name} />
                   <div className="min-w-0 flex-1 space-y-1.5">
@@ -222,9 +284,10 @@ export default function Products() {
                   </div>
                 </div>
               ))}
+              </div>
+              </div>
+              ))}
             </div>
-
-            <Pagination page={paged.page} pages={paged.pages} total={paged.total} from={paged.from} to={paged.to} onChange={paged.setPage} />
           </>
         )}
       </Card>

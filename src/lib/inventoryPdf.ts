@@ -1,4 +1,5 @@
 import { daysToExpiry, expiryState, stockState } from '../logic/inventory'
+import { groupBySize } from '../logic/sizes'
 import type { Product } from '../db/schema'
 import { dateLabel, today } from './dates'
 import { num } from './money'
@@ -9,7 +10,31 @@ export interface InventoryReport {
   depotPhone?: string
   depotAddress?: string
   rows: InventoryRow[]
+  /** what the list is limited to, e.g. "الحجم: PET 1L" (empty = all products) */
+  scope?: string
 }
+
+/** One line of the table: a size section header or a product. */
+type Line =
+  | { kind: 'group'; label: string; count: number; cases: number; value: number; cont?: boolean }
+  | { kind: 'item'; row: InventoryRow; n: number }
+
+function toLines(rows: InventoryRow[]): Line[] {
+  const out: Line[] = []
+  let n = 0
+  for (const g of groupBySize(rows, (r) => r.p.size)) {
+    out.push({
+      kind: 'group', label: g.size.label, count: g.items.length,
+      cases: g.items.reduce((s, x) => s + Math.max(0, x.qty), 0),
+      value: g.items.reduce((s, x) => s + Math.max(0, x.qty) * x.p.purchase_price, 0),
+    })
+    for (const row of g.items) out.push({ kind: 'item', row, n: ++n })
+  }
+  return out
+}
+
+/** Price columns only when prices are filled in. */
+const hasPrices = (r: InventoryReport) => r.rows.some((x) => x.p.purchase_price > 0)
 
 // A4 at 96 dpi
 const PAGE_W = 794
@@ -53,8 +78,9 @@ function header(r: InventoryReport, page: number, pages: number) {
       </div>
     </div>
     <div style="text-align:left">
-      <div style="font-size:18px;font-weight:800;color:${C.brandDark}">تقرير جرد المنتجات</div>
+      <div style="font-size:18px;font-weight:800;color:${C.brandDark}">حالة المخزون</div>
       <div style="font-size:12px;color:${C.muted}">بتاريخ ${esc(dateLabel(today()))}</div>
+      ${r.scope ? `<div style="font-size:11.5px;color:${C.brandDark};font-weight:700">${esc(r.scope)}</div>` : ''}
       <div style="font-size:11px;color:${C.muted}">صفحة ${page} من ${pages}</div>
     </div>
   </div>`
@@ -74,33 +100,45 @@ function summary(r: InventoryReport) {
   return `<div style="display:flex;gap:10px;margin-top:16px">
     ${box('عدد المنتجات', num(r.rows.length))}
     ${box('مجموع الصناديق', num(cases))}
-    ${box('قيمة المخزون', `${num(value)} <span style="font-size:12px">دج</span>`, C.brandDark)}
+    ${hasPrices(r) ? box('قيمة المخزون', `${num(value)} <span style="font-size:12px">دج</span>`, C.brandDark) : box('الأحجام', num(groupBySize(r.rows, (x) => x.p.size).length))}
     ${box('منخفض / نفد', `${num(low)} / ${num(out)}`, low + out ? C.amber : C.ink)}
     ${box('قريب الانتهاء', num(exp), exp ? C.red : C.ink)}
   </div>`
 }
 
-function table(rows: InventoryRow[], startIndex: number, totals: string | null) {
-  const th = (t: string, align = 'right', w = '') => `<th style="padding:9px 8px;text-align:${align};font-size:11.5px;font-weight:700;color:#fff;${w ? `width:${w};` : ''}white-space:nowrap">${t}</th>`
-  const td = (html: string, align = 'right', extra = '') => `<td style="padding:7px 8px;text-align:${align};vertical-align:middle;${extra}">${html}</td>`
-  const body = rows.map(({ p, qty }, i) => {
-    const img = p.image
-      ? `<img src="${p.image}" style="width:30px;height:30px;border-radius:7px;object-fit:cover;border:1px solid ${C.line}" />`
-      : `<div style="width:30px;height:30px;border-radius:7px;background:${C.zebra};border:1px dashed ${C.line}"></div>`
-    const qtyColor = stockState(qty, p.min_stock) === 'out' ? C.red : stockState(qty, p.min_stock) === 'low' ? C.amber : C.ink
-    return `<tr style="background:${i % 2 ? C.zebra : '#fff'};border-bottom:1px solid ${C.line}">
-      ${td(String(startIndex + i + 1), 'center', `color:${C.muted};font-size:11px`)}
-      ${td(`<div style="display:flex;align-items:center;gap:8px">${img}<div><div style="font-weight:700;color:${C.ink}">${esc(p.name)}</div><div style="font-size:11px;color:${C.muted}">${esc([p.flavor, p.size].filter(Boolean).join(' · ') || '—')}</div></div></div>`)}
-      ${td(`<span style="font-size:15px;font-weight:800;color:${qtyColor}">${num(qty)}</span>`, 'center')}
-      ${td(num(p.purchase_price), 'center')}
-      ${td(`<b>${num(Math.max(0, qty) * p.purchase_price)}</b>`, 'center')}
+function table(r: InventoryReport, lines: Line[], totals: string | null) {
+  const prices = hasPrices(r)
+  const cols = prices ? 7 : 5
+  const th = (t: string, align = 'right', w = '') => `<th style="padding:10px 8px;text-align:${align};font-size:12px;font-weight:700;color:#fff;${w ? `width:${w};` : ''}white-space:nowrap">${t}</th>`
+  const td = (html: string, align = 'right', extra = '') => `<td style="padding:8px;text-align:${align};vertical-align:middle;${extra}">${html}</td>`
+  let zebra = 0
+  const body = lines.map((l) => {
+    if (l.kind === 'group') {
+      zebra = 0
+      return `<tr style="background:#dbeafe;border-top:2px solid ${C.brand}">
+        <td colspan="${cols}" style="padding:8px 10px">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <span style="font-size:15px;font-weight:800;color:${C.brandDark}" dir="ltr">${esc(l.label)}${l.cont ? ' <span style="font-size:11px;font-weight:600;color:#475569">(تابع)</span>' : ''}</span>
+            <span style="font-size:12px;font-weight:700;color:${C.brandDark}">${num(l.count)} منتج · ${num(l.cases)} صندوق${prices ? ` · ${num(l.value)} دج` : ''}</span>
+          </div>
+        </td></tr>`
+    }
+    const { p, qty } = l.row
+    const st = stockState(qty, p.min_stock)
+    const qtyColor = st === 'out' ? C.red : st === 'low' ? C.amber : C.ink
+    const img = p.image ? `<img src="${p.image}" style="width:28px;height:28px;border-radius:7px;object-fit:cover;border:1px solid ${C.line}" />` : ''
+    return `<tr style="background:${zebra++ % 2 ? C.zebra : '#fff'};border-bottom:1px solid ${C.line}">
+      ${td(String(l.n), 'center', `color:${C.muted};font-size:11px`)}
+      ${td(`<div style="display:flex;align-items:center;gap:8px">${img}<div><div style="font-weight:700;font-size:13.5px;color:${C.ink}" dir="ltr">${esc(p.name)}</div>${p.flavor ? `<div style="font-size:11px;color:${C.muted}">${esc(p.flavor)}</div>` : ''}</div></div>`)}
+      ${td(`<span style="font-size:16px;font-weight:800;color:${qtyColor}">${num(qty)}</span>`, 'center')}
+      ${prices ? td(num(p.purchase_price), 'center') + td(`<b>${num(Math.max(0, qty) * p.purchase_price)}</b>`, 'center') : ''}
       ${td(expiryCell(p.expiry_date))}
       ${td(statusPill(qty, p.min_stock), 'center')}
     </tr>`
   }).join('')
-  return `<table style="width:100%;border-collapse:collapse;margin-top:16px;font-size:12.5px;color:${C.ink};border:1px solid ${C.line}">
+  return `<table style="width:100%;border-collapse:collapse;margin-top:16px;font-size:13px;color:${C.ink};border:1px solid ${C.line}">
     <thead><tr style="background:${C.brandDark}">
-      ${th('#', 'center', '28px')}${th('المنتج')}${th('الكمية (صندوق)', 'center')}${th('سعر الشراء', 'center')}${th('القيمة (دج)', 'center')}${th('تاريخ الانتهاء')}${th('الحالة', 'center')}
+      ${th('#', 'center', '30px')}${th('المنتج')}${th('الكمية (صندوق)', 'center', '110px')}${prices ? th('سعر الشراء', 'center') + th('القيمة (دج)', 'center') : ''}${th('تاريخ الانتهاء', 'right', '170px')}${th('الحالة', 'center', '70px')}
     </tr></thead>
     <tbody>${body}${totals ?? ''}</tbody>
   </table>`
@@ -109,11 +147,11 @@ function table(rows: InventoryRow[], startIndex: number, totals: string | null) 
 function totalsRow(r: InventoryReport) {
   const cases = r.rows.reduce((s, x) => s + Math.max(0, x.qty), 0)
   const value = r.rows.reduce((s, x) => s + Math.max(0, x.qty) * x.p.purchase_price, 0)
-  return `<tr style="background:#eff6ff;font-weight:800;border-top:2px solid ${C.brand}">
-    <td colspan="2" style="padding:10px 8px;text-align:right;color:${C.brandDark}">المجموع</td>
-    <td style="padding:10px 8px;text-align:center;font-size:15px">${num(cases)}</td>
-    <td></td>
-    <td style="padding:10px 8px;text-align:center;color:${C.brandDark}">${num(value)}</td>
+  const prices = hasPrices(r)
+  return `<tr style="background:${C.brandDark};color:#fff;font-weight:800">
+    <td colspan="2" style="padding:11px 10px;text-align:right">المجموع (${num(r.rows.length)} منتج)</td>
+    <td style="padding:11px 8px;text-align:center;font-size:16px">${num(cases)}</td>
+    ${prices ? `<td></td><td style="padding:11px 8px;text-align:center">${num(value)}</td>` : ''}
     <td colspan="2"></td>
   </tr>`
 }
@@ -129,13 +167,13 @@ function footer() {
   </div>`
 }
 
-type PagePlan = { rows: InventoryRow[]; first: boolean; last: boolean; start: number }
+type PagePlan = { lines: Line[]; first: boolean; last: boolean }
 
 function pageHtml(r: InventoryReport, plan: PagePlan, page: number, pages: number) {
   return (
     header(r, page, pages) +
     (plan.first ? summary(r) : '') +
-    (plan.rows.length || plan.last ? table(plan.rows, plan.start, plan.last ? totalsRow(r) : null) : '') +
+    (plan.lines.length || plan.last ? table(r, plan.lines, plan.last ? totalsRow(r) : null) : '') +
     (plan.last ? signatures() : '') +
     '<div data-end></div>' +
     footer()
@@ -157,19 +195,28 @@ function planPages(r: InventoryReport, host: HTMLElement): PagePlan[] {
     probe.innerHTML = pageHtml(r, plan, 1, 1)
     return (probe.querySelector<HTMLElement>('[data-end]')!.offsetTop) <= CONTENT_LIMIT
   }
+  const all = toLines(r.rows)
   const plans: PagePlan[] = []
   let i = 0
+  let group: Extract<Line, { kind: 'group' }> | null = null
   for (;;) {
     const first = plans.length === 0
-    const rest = r.rows.slice(i)
-    if (fits({ rows: rest, first, last: true, start: i })) {
-      plans.push({ rows: rest, first, last: true, start: i })
+    // a page that starts inside a size section repeats its header
+    const rest: Line[] = all.slice(i)
+    if (group && rest[0]?.kind === 'item') rest.unshift({ ...group, cont: true })
+    const lead = rest.length - (all.length - i) // 1 when a header was repeated
+    if (fits({ lines: rest, first, last: true })) {
+      plans.push({ lines: rest, first, last: true })
       break
     }
-    let n = Math.min(rest.length, 40)
-    while (n > 1 && !fits({ rows: rest.slice(0, n), first, last: false, start: i })) n--
-    plans.push({ rows: rest.slice(0, n), first, last: false, start: i })
-    i += n
+    let n = Math.min(rest.length, 45)
+    while (n > 1 && !fits({ lines: rest.slice(0, n), first, last: false })) n--
+    while (n > 1 && rest[n - 1].kind === 'group') n-- // no section header alone at the bottom
+    if (n - lead < 1) n = lead + 1 // always move forward
+    const lines = rest.slice(0, n)
+    plans.push({ lines, first, last: false })
+    for (const l of lines) if (l.kind === 'group') group = l
+    i += n - lead
   }
   probe.remove()
   return plans
