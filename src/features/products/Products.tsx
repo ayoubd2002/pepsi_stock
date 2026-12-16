@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { AlertTriangle, Archive, ClipboardCheck, Coins, Download, Package, PackageMinus, PackagePlus, PackageX, Pencil, Plus, Search, CalendarClock } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
+import { AlertTriangle, Archive, ClipboardCheck, Coins, Download, Package, PackageMinus, PackagePlus, PackageX, Pencil, Plus, Search, CalendarClock, FileUp, Loader2 } from 'lucide-react'
 import { archive, useRows } from '../../db/repo'
 import type { Product, StockMovement } from '../../db/schema'
 import { Badge, Button, Card, Empty, Input, Modal, PageHeader } from '../../components/ui'
@@ -12,6 +12,8 @@ import { dzd, num } from '../../lib/money'
 import { dateLabel, today } from '../../lib/dates'
 import { downloadCsv } from '../../lib/csv'
 import ProductForm from './ProductForm'
+import ExcelImport from './ExcelImport'
+import { readWorkbook, type ImportSheet } from '../../lib/excel'
 import StockAction, { type StockActionKind } from '../stock/StockAction'
 
 type Tab = 'all' | 'ok' | 'low' | 'out' | 'expiry'
@@ -44,6 +46,9 @@ export default function Products() {
   const [edit, setEdit] = useState<{ product: Product | null } | null>(null)
   const [action, setAction] = useState<{ kind: StockActionKind; productId?: string } | null>(null)
   const [confirm, setConfirm] = useState<Product | null>(null)
+  const [imported, setImported] = useState<{ fileName: string; sheets: ImportSheet[] } | null>(null)
+  const [reading, setReading] = useState(false)
+  const fileInput = useRef<HTMLInputElement>(null)
 
   const rows = useMemo(() => products
     .map((p) => {
@@ -74,6 +79,23 @@ export default function Products() {
       ['المنتج', 'الذوق', 'الحجم', 'الكمية (صندوق)', 'سعر البيع', 'سعر الشراء', 'قيمة المخزون', 'حد التنبيه', 'تاريخ الصلاحية', 'الحالة'],
       filtered.map(({ p, qty, st }) => [p.name, p.flavor, p.size, qty, p.sale_price, p.purchase_price, Math.max(0, qty) * p.purchase_price, p.min_stock, p.expiry_date ?? '', STOCK_BADGE[st].label]))
     toast('تم تصدير الملف')
+  }
+
+  async function pickExcel(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    if (!/\.xlsx$/i.test(file.name)) return toast('اختر ملف Excel بصيغة ‎.xlsx‎ (من Excel: حفظ باسم ← Excel Workbook)', true)
+    setReading(true)
+    try {
+      const sheets = await readWorkbook(file)
+      if (sheets.length === 0) toast('الملف فارغ', true)
+      else setImported({ fileName: file.name, sheets })
+    } catch {
+      toast('تعذّر قراءة الملف. تأكد أنه ملف Excel ‎.xlsx‎ صالح', true)
+    } finally {
+      setReading(false)
+    }
   }
 
   async function doArchive() {
@@ -115,6 +137,8 @@ export default function Products() {
               <Search size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <Input value={q} onChange={(e) => { setQ(e.target.value); paged.setPage(1) }} placeholder="بحث عن منتج" className="w-48 pr-9" />
             </div>
+            <Button variant="secondary" onClick={() => fileInput.current?.click()} disabled={reading}>{reading ? <Loader2 size={16} className="animate-spin" /> : <FileUp size={16} />}استيراد Excel</Button>
+            <input ref={fileInput} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={pickExcel} />
             <Button variant="secondary" onClick={exportExcel} disabled={filtered.length === 0}><Download size={16} />تصدير Excel</Button>
             <Button variant="secondary" onClick={() => openAction('purchase')} disabled={products.length === 0}><PackagePlus size={16} />دخول سلعة</Button>
             <Button onClick={() => openEdit(null)}><Plus size={16} />منتج جديد</Button>
@@ -207,6 +231,7 @@ export default function Products() {
 
       {edit && <ProductForm product={edit.product} onClose={() => setEdit(null)} />}
       {action && <StockAction kind={action.kind} productId={action.productId} products={products} stock={stock} onClose={() => setAction(null)} />}
+      {imported && <ExcelImport fileName={imported.fileName} sheets={imported.sheets} products={products} stock={stock} onClose={() => setImported(null)} />}
 
       <Modal open={!!confirm} onClose={() => setConfirm(null)} title="أرشفة المنتج"
         footer={<><Button variant="danger" className="flex-1" onClick={doArchive}>أرشفة</Button><Button variant="secondary" onClick={() => setConfirm(null)}>إلغاء</Button></>}>
