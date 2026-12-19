@@ -5,7 +5,7 @@ import { ArrowRight, CheckCircle2, Plus, Printer, Trash2, XCircle } from 'lucide
 import {
   db, type CashMovement, type Customer, type DebtMovement, type Product, type StockMovement, type Trip, type TripItem, type Worker, type WorkerDeduction,
 } from '../../db/schema'
-import { save, useRows, writeAll } from '../../db/repo'
+import { save, useAllRows, useRows, writeAll } from '../../db/repo'
 import { Badge, Button, Card, Empty, Modal, NumInput, PageHeader, Select, Table } from '../../components/ui'
 import { cx } from '../../lib/cx'
 import { toast } from '../../components/toast'
@@ -23,7 +23,7 @@ export default function TripDetail() {
   const items = useLiveQuery(() => db.trip_items.where('trip_id').equals(id).filter((i) => !i.deleted).toArray(), [id], [] as TripItem[])
   const tripDebts = useLiveQuery(() => db.debt_movements.where('trip_id').equals(id).filter((d) => !d.deleted).toArray(), [id], [] as DebtMovement[])
   const allProducts = useLiveQuery(() => db.products.toArray(), [], [] as Product[])
-  const workers = useRows<Worker>('workers')
+  const workers = useAllRows<Worker>('workers') // archived too: an old trip still shows its worker
   const customers = useRows<Customer>('customers')
   const debts = useRows<DebtMovement>('debt_movements')
 

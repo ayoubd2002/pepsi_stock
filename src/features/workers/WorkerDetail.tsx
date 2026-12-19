@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ArrowRight, Banknote, MinusCircle, Pencil } from 'lucide-react'
+import { Archive, ArrowRight, Banknote, MinusCircle, Pencil } from 'lucide-react'
 import { db, type CashMovement, type DeductionType, type SalaryPayment, type Trip, type Worker, type WorkerDeduction, type WorkerKind } from '../../db/schema'
-import { save, useRows, writeAll } from '../../db/repo'
+import { archive, save, useRows, writeAll } from '../../db/repo'
+import { manageUsers } from '../../lib/auth'
+import { supabase } from '../../lib/supabase'
 import { Badge, Button, Card, Empty, Field, Input, Modal, NumInput, PageHeader, Select, Stat, Table } from '../../components/ui'
 import { toast } from '../../components/toast'
 import { dzd, toInt } from '../../lib/money'
@@ -22,6 +24,9 @@ export default function WorkerDetail() {
   const [ded, setDed] = useState<{ type: DeductionType; amount: string; date: string; note: string } | null>(null)
   const [edit, setEdit] = useState<{ name: string; phone: string; monthly_salary: string; kind: WorkerKind } | null>(null)
   const [payOpen, setPayOpen] = useState(false)
+  const [confirmArchive, setConfirmArchive] = useState(false)
+  const [archiving, setArchiving] = useState(false)
+  const navigate = useNavigate()
 
   const monthDed = useMemo(() => monthDeductions(deductions, id, month).sort((a, b) => b.date.localeCompare(a.date)), [deductions, id, month])
   const paid = payments.find((p) => p.worker_id === id && p.month === month)
@@ -31,6 +36,23 @@ export default function WorkerDetail() {
   if (!worker || worker.deleted) return <Empty text="العامل غير موجود" action={<Link to="/workers"><Button variant="secondary">رجوع</Button></Link>} />
 
   const { total, net } = netSalary(worker.monthly_salary, monthDed)
+
+  /** Archive (not delete): history stays; a login account linked to the worker is disabled. */
+  async function doArchive() {
+    setArchiving(true)
+    await archive('workers', id)
+    let accountNote = ''
+    if (supabase) {
+      const { data, error } = await supabase.from('profiles').select('id').eq('worker_id', id).eq('active', true)
+      if (error) accountNote = ' · تعذّر التحقق من حسابه: عطّله من الإعدادات عند توفر الإنترنت'
+      for (const p of data ?? []) {
+        const res = await manageUsers({ action: 'set_active', id: p.id, active: false })
+        accountNote = 'error' in res ? ' · تعذّر تعطيل حسابه: عطّله من الإعدادات' : ' · وتم تعطيل حساب دخوله'
+      }
+    }
+    toast(`تمت أرشفة العامل${accountNote}`, accountNote.includes('تعذّر'))
+    navigate('/workers')
+  }
 
   async function addDeduction(e: React.FormEvent) {
     e.preventDefault()
@@ -80,6 +102,7 @@ export default function WorkerDetail() {
         action={<>
           <Input type="month" value={month} onChange={(e) => setMonth(e.target.value || thisMonth())} className="w-40" />
           <Button variant="secondary" onClick={() => setEdit({ name: worker.name, phone: worker.phone, monthly_salary: String(worker.monthly_salary), kind: worker.kind ?? 'seller' })}><Pencil size={16} />تعديل</Button>
+          <Button variant="ghost" onClick={() => setConfirmArchive(true)}><Archive size={16} />أرشفة</Button>
         </>}
       />
 
@@ -169,6 +192,13 @@ export default function WorkerDetail() {
             <Field label="الراتب الشهري (دج)">{(fid) => <NumInput id={fid} value={edit.monthly_salary} onChange={(e) => setEdit({ ...edit, monthly_salary: e.target.value })} />}</Field>
           </form>
         )}
+      </Modal>
+      <Modal open={confirmArchive} onClose={() => setConfirmArchive(false)} title="أرشفة العامل"
+        footer={<><Button variant="danger" className="flex-1" disabled={archiving} onClick={doArchive}><Archive size={16} />أرشفة</Button><Button variant="secondary" onClick={() => setConfirmArchive(false)}>إلغاء</Button></>}>
+        <div className="space-y-2 text-sm text-slate-600">
+          <p>سيختفي «{worker.name}» من قائمة العمال ومن اختيار العامل في الخرجات والزبائن.</p>
+          <p>تبقى خرجاته ورواتبه واقتطاعاته القديمة محفوظة وتظهر في التقارير. إذا كان له حساب دخول فسيُعطَّل.</p>
+        </div>
       </Modal>
     </>
   )

@@ -48,6 +48,11 @@ export function useRows<T extends Base>(table: TableName): T[] {
   )
 }
 
+/** Live list including archived rows: to show names on old records (trips of an archived worker…). */
+export function useAllRows<T extends Base>(table: TableName): T[] {
+  return useLiveQuery(() => db.table(table).toArray() as Promise<T[]>, [table], EMPTY as T[])
+}
+
 export function usePendingCount(): number {
   return useLiveQuery(() => db.outbox.count(), [], 0)
 }

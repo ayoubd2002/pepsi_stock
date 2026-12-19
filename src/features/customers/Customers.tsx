@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { HandCoins, Plus, Search, Users } from 'lucide-react'
-import { save, useRows, writeAll } from '../../db/repo'
+import { save, useAllRows, useRows, writeAll } from '../../db/repo'
 import type { CashMovement, Customer, DebtMovement, Worker } from '../../db/schema'
 import { Button, Card, Empty, Field, Input, Modal, NumInput, PageHeader, Select, Stat } from '../../components/ui'
 import { cx } from '../../lib/cx'
@@ -22,7 +22,8 @@ export default function Customers() {
     for (const d of debts) m.set(d.customer_id, (m.get(d.customer_id) ?? 0) + d.amount)
     return m
   }, [debts])
-  const wmap = useMemo(() => new Map(workers.map((w) => [w.id, w.name])), [workers])
+  const allWorkers = useAllRows<Worker>('workers') // archived too, for names on old records
+  const wmap = useMemo(() => new Map(allWorkers.map((w) => [w.id, w.name])), [allWorkers])
 
   const list = customers
     .filter((c) => (!worker || c.worker_id === worker) && (!q || c.name.includes(q.trim()) || c.phone.includes(q.trim())))
