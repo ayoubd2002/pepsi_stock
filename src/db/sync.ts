@@ -95,17 +95,36 @@ async function saveRemote(table: TableName, data: Record<string, unknown>[]) {
   })
 }
 
+/** Sync runs only for a signed-in account (set by the auth module). */
+let allowed = false
+export function setSyncAllowed(on: boolean) {
+  allowed = on
+  if (on) void syncNow()
+}
+
+/** Send queued changes now (before signing out or switching account). Errors are reported, not thrown. */
+export async function pushPending(): Promise<boolean> {
+  if (!supabase || !allowed || !navigator.onLine) return false
+  try { await push(); return true } catch { return false }
+}
+
 let running: Promise<void> | null = null
 let again = false
+
+/** Wait for a sync in progress to finish (so nothing is written after local data is cleared). */
+export async function syncSettled() {
+  while (running) await running.catch(() => {})
+}
 
 /** Push then pull. Safe to call often: concurrent calls are merged. */
 export function syncNow(): Promise<void> {
   if (running) { again = true; return running }
-  running = (async () => {
+  // start on the next tick: an early `return` must not clear `running` before it is assigned
+  running = Promise.resolve().then(async () => {
     try {
       do {
         again = false
-        if (!supabase) return
+        if (!supabase || !allowed) return
         if (!navigator.onLine) { setStatus({ phase: 'idle' }); return }
         setStatus({ phase: 'syncing' })
         await push()
@@ -119,7 +138,7 @@ export function syncNow(): Promise<void> {
     } finally {
       running = null
     }
-  })()
+  })
   return running
 }
 

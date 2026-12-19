@@ -28,11 +28,16 @@ export interface Product extends Base {
   image?: string | null
 }
 
+export type WorkerKind = 'driver' | 'seller'
+export const WORKER_KIND: Record<WorkerKind, string> = { seller: 'بائع', driver: 'سائق' }
+
 export interface Worker extends Base {
   name: string
   phone: string
   start_date: string
   monthly_salary: number
+  /** only sellers can get an app account; missing on old rows = seller */
+  kind?: WorkerKind
 }
 
 export interface Customer extends Base {

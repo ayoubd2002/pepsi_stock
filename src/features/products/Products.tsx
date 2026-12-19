@@ -17,6 +17,7 @@ import { dateLabel, today } from '../../lib/dates'
 import { downloadCsv } from '../../lib/csv'
 import ProductForm from './ProductForm'
 import ExcelImport from './ExcelImport'
+import { useRole } from '../../lib/auth'
 import { readWorkbook, type ImportSheet } from '../../lib/excel'
 import StockAction, { type StockActionKind } from '../stock/StockAction'
 
@@ -50,6 +51,7 @@ export default function Products() {
   const movements = useRows<StockMovement>('stock_movements')
   const stock = useMemo(() => stockByProduct(movements), [movements])
   const depot = useLiveQuery(loadDepot, [])
+  const canEdit = useRole() === 'admin' // sellers only look at products and stock
   const [tab, setTab] = useState<Tab>('all')
   const [size, setSize] = useState('') // size key, '' = all sizes
   const [pdfBusy, setPdfBusy] = useState(false)
@@ -169,11 +171,11 @@ export default function Products() {
               <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="بحث عن منتج" className="w-48 pr-9" />
             </div>
             <Button onClick={stockPdf} disabled={pdfBusy || filtered.length === 0}>{pdfBusy ? <Loader2 size={16} className="animate-spin" /> : <FileText size={16} />}عرض المخزون PDF</Button>
-            <Button variant="secondary" onClick={() => fileInput.current?.click()} disabled={reading}>{reading ? <Loader2 size={16} className="animate-spin" /> : <FileUp size={16} />}استيراد Excel</Button>
-            <input ref={fileInput} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={pickExcel} />
+            {canEdit && <Button variant="secondary" onClick={() => fileInput.current?.click()} disabled={reading}>{reading ? <Loader2 size={16} className="animate-spin" /> : <FileUp size={16} />}استيراد Excel</Button>}
+            {canEdit && <input ref={fileInput} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={pickExcel} />}
             <Button variant="secondary" onClick={exportExcel} disabled={filtered.length === 0}><Download size={16} />تصدير Excel</Button>
-            <Button variant="secondary" onClick={() => openAction('purchase')} disabled={products.length === 0}><PackagePlus size={16} />دخول سلعة</Button>
-            <Button variant="secondary" onClick={() => openEdit(null)}><Plus size={16} />منتج جديد</Button>
+            {canEdit && <Button variant="secondary" onClick={() => openAction('purchase')} disabled={products.length === 0}><PackagePlus size={16} />دخول سلعة</Button>}
+            {canEdit && <Button variant="secondary" onClick={() => openEdit(null)}><Plus size={16} />منتج جديد</Button>}
           </div>
         </div>
 
@@ -191,7 +193,7 @@ export default function Products() {
         )}
 
         {products.length === 0 ? (
-          <div className="p-6"><Empty icon={<Package size={40} />} text="لا توجد منتجات بعد. ابدأ بإضافة الأذواق والأحجام." action={<Button onClick={() => openEdit(null)}><Plus size={18} />إضافة منتج</Button>} /></div>
+          <div className="p-6"><Empty icon={<Package size={40} />} text="لا توجد منتجات بعد. ابدأ بإضافة الأذواق والأحجام." action={canEdit ? <Button onClick={() => openEdit(null)}><Plus size={18} />إضافة منتج</Button> : undefined} /></div>
         ) : filtered.length === 0 ? (
           <p className="p-8 text-center text-sm text-slate-500">لا منتجات في هذا التصنيف.</p>
         ) : (
@@ -241,8 +243,8 @@ export default function Products() {
                       </td>
                       <td className="px-3 py-3">
                         <div className="flex items-center justify-end gap-0.5">
-                          <button type="button" onClick={() => openEdit(p)} aria-label={`تعديل ${p.name}`} className="grid size-8 place-items-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"><Pencil size={16} /></button>
-                          <RowMenu items={menu(p)} />
+                          {canEdit && <button type="button" onClick={() => openEdit(p)} aria-label={`تعديل ${p.name}`} className="grid size-8 place-items-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"><Pencil size={16} /></button>}
+                          {canEdit && <RowMenu items={menu(p)} />}
                         </div>
                       </td>
                     </tr>
@@ -271,8 +273,8 @@ export default function Products() {
                         <div className="text-xs text-slate-500">{[p.flavor, p.size].filter(Boolean).join(' · ') || '—'} · {dzd(p.sale_price)}</div>
                       </div>
                       <div className="flex shrink-0 items-center">
-                        <button type="button" onClick={() => openEdit(p)} aria-label={`تعديل ${p.name}`} className="grid size-8 place-items-center rounded-lg text-slate-500 hover:bg-slate-100"><Pencil size={16} /></button>
-                        <RowMenu items={menu(p)} />
+                        {canEdit && <button type="button" onClick={() => openEdit(p)} aria-label={`تعديل ${p.name}`} className="grid size-8 place-items-center rounded-lg text-slate-500 hover:bg-slate-100"><Pencil size={16} /></button>}
+                        {canEdit && <RowMenu items={menu(p)} />}
                       </div>
                     </div>
                     <div className="flex items-center gap-2">

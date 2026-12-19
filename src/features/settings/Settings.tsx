@@ -3,6 +3,8 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { Bell, BellOff, CloudUpload, Download, KeyRound, RefreshCw, Save, ShieldOff, Volume2, VolumeX } from 'lucide-react'
 import { enableSystem, playChime, setNotify, systemSupport, useNotify, type SystemSupport } from '../../lib/notify'
 import { cx } from '../../lib/cx'
+import { useRole } from '../../lib/auth'
+import { AccountsCard, MyAccountCard } from './Accounts'
 import { db, SYNCED_TABLES, type Settings as S } from '../../db/schema'
 import { save, usePendingCount } from '../../db/repo'
 import { syncNow, useSyncStatus } from '../../db/sync'
@@ -25,6 +27,7 @@ export default function Settings() {
   const [pinSetup, setPinSetup] = useState(false)
   const [pinOn, setPinOn] = useState(hasPin)
   const [confirmRemove, setConfirmRemove] = useState(false)
+  const isAdmin = useRole() === 'admin'
 
   if (pinSetup) {
     return (
@@ -49,10 +52,12 @@ export default function Settings() {
 
   return (
     <>
-      <PageHeader title="الإعدادات" />
+      <PageHeader title={isAdmin ? 'الإعدادات' : 'حسابي'} />
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="space-y-4">
-          {settings === undefined ? <Card className="h-72 animate-pulse bg-slate-100/60" /> : <DepotForm initial={settings} />}
+          <MyAccountCard />
+          {isAdmin && <AccountsCard />}
+          {isAdmin && (settings === undefined ? <Card className="h-72 animate-pulse bg-slate-100/60" /> : <DepotForm initial={settings} />)}
           <Card className="p-5">
             <h2 className="mb-2 font-bold">رمز الدخول PIN</h2>
             <p className="mb-3 text-sm text-slate-600">
@@ -66,12 +71,12 @@ export default function Settings() {
         </div>
         <div className="space-y-4">
           <NotificationsCard />
-          <CloudCard />
-          <Card className="p-5">
+          {isAdmin && <CloudCard />}
+          {isAdmin && <Card className="p-5">
             <h2 className="mb-2 font-bold">نسخة احتياطية</h2>
             <p className="mb-3 text-sm text-slate-600">احفظ ملف JSON بكل البيانات على الحاسوب.</p>
             <Button variant="secondary" onClick={exportBackup}><Download size={18} />تصدير نسخة</Button>
-          </Card>
+          </Card>}
         </div>
       </div>
 

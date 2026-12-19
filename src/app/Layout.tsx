@@ -13,6 +13,10 @@ import { useSyncStatus, syncNow } from '../db/sync'
 import { lockApp } from '../lib/lock'
 import { hasPin } from '../lib/pin'
 import { AlertAnnouncer, NotificationBell } from '../components/Notifications'
+import { useAuth } from '../lib/auth'
+
+/** What a seller sees: trips, customers, products and their account. */
+const SELLER_PAGES = new Set(['/trips', '/products', '/customers', '/settings'])
 
 const NAV = [
   { to: '/', label: 'الرئيسية', icon: Home, main: true },
@@ -75,7 +79,13 @@ export default function Layout() {
   const depot = useLiveQuery(() => db.settings.toCollection().first(), [])
   const name = depot?.depot_name || 'ديبو المشروبات'
   const isActive = (to: string) => (to === '/' ? pathname === '/' : pathname.startsWith(to))
-  const moreActive = NAV.some((n) => !n.main && isActive(n.to))
+  const auth = useAuth()
+  const isSeller = auth.status === 'signed_in' && auth.profile.role === 'seller'
+  const nav = isSeller
+    ? NAV.filter((n) => SELLER_PAGES.has(n.to)).map((n) => ({ ...n, main: true, label: n.to === '/settings' ? 'حسابي' : n.label }))
+    : NAV
+  const hasMore = nav.some((n) => !n.main)
+  const moreActive = nav.some((n) => !n.main && isActive(n.to))
 
   return (
     <div className="min-h-dvh md:flex">
@@ -93,7 +103,7 @@ export default function Layout() {
           <NotificationBell />
         </div>
         <nav className="flex-1 space-y-0.5 px-3">
-          {NAV.map((n) => (
+          {nav.map((n) => (
             <NavLink
               key={n.to}
               to={n.to}
@@ -110,6 +120,15 @@ export default function Layout() {
             </NavLink>
           ))}
         </nav>
+        {auth.status === 'signed_in' && (
+          <NavLink to="/settings" className="mx-3 flex items-center gap-2 rounded-xl border border-slate-100 px-3 py-2 text-sm hover:bg-slate-50">
+            <span className="grid size-7 place-items-center rounded-full bg-brand-50 text-xs font-bold text-brand-700">{(auth.profile.display_name || auth.profile.username).charAt(0)}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate font-semibold text-slate-800">{auth.profile.display_name || auth.profile.username}</span>
+              <span className="block text-xs text-slate-500">{auth.profile.role === 'admin' ? 'مسؤول' : 'بائع'}</span>
+            </span>
+          </NavLink>
+        )}
         <div className="flex items-center justify-between p-4"><SyncBadge /><LockButton /></div>
       </aside>
 
@@ -130,8 +149,8 @@ export default function Layout() {
 
       {/* Mobile bottom nav */}
       <nav className="no-print md:hidden fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur pb-safe">
-        <div className="grid grid-cols-5">
-          {NAV.filter((n) => n.main).map((n) => (
+        <div className={cx('grid', hasMore ? 'grid-cols-5' : 'grid-cols-4')}>
+          {nav.filter((n) => n.main).map((n) => (
             <NavLink
               key={n.to}
               to={n.to}
@@ -144,13 +163,13 @@ export default function Layout() {
               {n.label}
             </NavLink>
           ))}
-          <button
+          {hasMore && <button
             onClick={() => setMore(true)}
             className={cx('flex flex-col items-center gap-0.5 py-2 text-[11px] font-semibold', moreActive ? 'text-brand-600' : 'text-slate-500')}
           >
             <LayoutGrid size={22} />
             المزيد
-          </button>
+          </button>}
         </div>
       </nav>
 
@@ -163,7 +182,7 @@ export default function Layout() {
               <button onClick={() => setMore(false)} className="p-1 text-slate-400" aria-label="إغلاق"><X size={20} /></button>
             </div>
             <div className="grid grid-cols-4 gap-2 pb-4">
-              {NAV.filter((n) => !n.main).map((n) => (
+              {nav.filter((n) => !n.main).map((n) => (
                 <NavLink
                   key={n.to}
                   to={n.to}

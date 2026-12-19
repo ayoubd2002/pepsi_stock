@@ -4,10 +4,12 @@ import { unlockAudioOnFirstTap } from './lib/notify'
 import './index.css'
 import App from './app/App.tsx'
 import { startSync } from './db/sync'
+import { startAuth } from './lib/auth'
 
 // Ask the browser not to evict local data when storage is low.
 navigator.storage?.persist?.().catch(() => {})
 startSync()
+startAuth()
 
 unlockAudioOnFirstTap()
 

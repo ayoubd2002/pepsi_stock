@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { ArrowRight, Banknote, MinusCircle, Pencil } from 'lucide-react'
-import { db, type CashMovement, type DeductionType, type SalaryPayment, type Trip, type Worker, type WorkerDeduction } from '../../db/schema'
+import { db, type CashMovement, type DeductionType, type SalaryPayment, type Trip, type Worker, type WorkerDeduction, type WorkerKind } from '../../db/schema'
 import { save, useRows, writeAll } from '../../db/repo'
 import { Badge, Button, Card, Empty, Field, Input, Modal, NumInput, PageHeader, Select, Stat, Table } from '../../components/ui'
 import { toast } from '../../components/toast'
@@ -20,7 +20,7 @@ export default function WorkerDetail() {
   const trips = useRows<Trip>('trips')
   const [month, setMonth] = useState(thisMonth())
   const [ded, setDed] = useState<{ type: DeductionType; amount: string; date: string; note: string } | null>(null)
-  const [edit, setEdit] = useState<{ name: string; phone: string; monthly_salary: string } | null>(null)
+  const [edit, setEdit] = useState<{ name: string; phone: string; monthly_salary: string; kind: WorkerKind } | null>(null)
   const [payOpen, setPayOpen] = useState(false)
 
   const monthDed = useMemo(() => monthDeductions(deductions, id, month).sort((a, b) => b.date.localeCompare(a.date)), [deductions, id, month])
@@ -66,7 +66,7 @@ export default function WorkerDetail() {
   async function saveEdit(e: React.FormEvent) {
     e.preventDefault()
     if (!edit?.name.trim()) return toast('اكتب الاسم', true)
-    await save<Worker>('workers', { id, name: edit.name.trim(), phone: edit.phone.trim(), monthly_salary: toInt(edit.monthly_salary) })
+    await save<Worker>('workers', { id, name: edit.name.trim(), phone: edit.phone.trim(), monthly_salary: toInt(edit.monthly_salary), kind: edit.kind })
     toast('تم الحفظ')
     setEdit(null)
   }
@@ -79,7 +79,7 @@ export default function WorkerDetail() {
         subtitle={worker.phone && <span dir="ltr">{worker.phone}</span>}
         action={<>
           <Input type="month" value={month} onChange={(e) => setMonth(e.target.value || thisMonth())} className="w-40" />
-          <Button variant="secondary" onClick={() => setEdit({ name: worker.name, phone: worker.phone, monthly_salary: String(worker.monthly_salary) })}><Pencil size={16} />تعديل</Button>
+          <Button variant="secondary" onClick={() => setEdit({ name: worker.name, phone: worker.phone, monthly_salary: String(worker.monthly_salary), kind: worker.kind ?? 'seller' })}><Pencil size={16} />تعديل</Button>
         </>}
       />
 
@@ -159,6 +159,12 @@ export default function WorkerDetail() {
         {edit && (
           <form id="wedit-form" onSubmit={saveEdit} className="space-y-3">
             <Field label="الاسم">{(fid) => <Input id={fid} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} />}</Field>
+            <Field label="النوع">{(fid) => (
+            <Select id={fid} value={edit.kind} onChange={(e) => setEdit({ ...edit, kind: e.target.value as WorkerKind })}>
+              <option value="seller">بائع (يمكن أن يكون له حساب دخول)</option>
+              <option value="driver">سائق (بدون حساب)</option>
+            </Select>
+          )}</Field>
             <Field label="الهاتف">{(fid) => <Input id={fid} dir="ltr" className="text-right" value={edit.phone} onChange={(e) => setEdit({ ...edit, phone: e.target.value })} />}</Field>
             <Field label="الراتب الشهري (دج)">{(fid) => <NumInput id={fid} value={edit.monthly_salary} onChange={(e) => setEdit({ ...edit, monthly_salary: e.target.value })} />}</Field>
           </form>
